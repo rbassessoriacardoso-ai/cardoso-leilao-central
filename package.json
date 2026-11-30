@@ -1,0 +1,14 @@
+{
+  "name": "cardoso-leilao-central-investidor-v03",
+  "version": "0.3.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check src/app.js && node --check src/domain.js && node --check src/demo-store.js && node --check src/supabase-store.js",
+    "start": "node scripts/server.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

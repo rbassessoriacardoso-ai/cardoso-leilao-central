@@ -1,0 +1,182 @@
+import { createClient } from '@supabase/supabase-js';
+
+function assertConfigured(config) {
+  const remote = config.supabaseUrl?.startsWith('https://');
+  const local = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(config.supabaseUrl ?? '');
+  if ((!remote && !local) || config.supabaseUrl.includes('SEU-PROJETO')) {
+    throw new Error('Configure supabaseUrl em src/config.js.');
+  }
+  if (!config.supabasePublishableKey?.startsWith('sb_publishable_')) {
+    throw new Error('Configure somente a chave pública sb_publishable_… em src/config.js.');
+  }
+  if (/service_role|sb_secret_/i.test(config.supabasePublishableKey)) {
+    throw new Error('Chave privilegiada recusada no frontend. Use apenas a chave pública.');
+  }
+}
+
+function unwrap(result, context) {
+  if (result.error) throw new Error(`${context}: ${result.error.message}`);
+  return result.data ?? [];
+}
+
+export class SupabaseStore {
+  constructor(config) {
+    assertConfigured(config);
+    this.config = config;
+    this.client = createClient(config.supabaseUrl, config.supabasePublishableKey, {
+      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
+    });
+  }
+
+  async getSession() {
+    const { data: { session } } = await this.client.auth.getSession();
+    if (!session) return null;
+    const { data, error } = await this.client.from('profiles').select('*').eq('user_id', session.user.id).single();
+    if (error) {
+      await this.client.auth.signOut();
+      throw new Error('Perfil não encontrado ou desativado.');
+    }
+    return data;
+  }
+
+  async signIn(cpf, password) {
+    const response = await fetch(`${this.config.supabaseUrl}/functions/v1/${this.config.cpfLoginFunction}`, {
+      method: 'POST',
+      headers: {
+        apikey: this.config.supabasePublishableKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ cpf, password }),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.error || 'Não foi possível autenticar.');
+    const { error } = await this.client.auth.setSession({ access_token: body.access_token, refresh_token: body.refresh_token });
+    if (error) throw new Error('A sessão recebida não pôde ser validada.');
+    return this.getSession();
+  }
+
+  async signOut() {
+    await this.client.auth.signOut();
+  }
+
+  async loadState() {
+    const results = await Promise.all([
+      this.client.from('profiles').select('user_id,display_name,access_level,app_role,investor_id,cpf_last4,active').order('display_name'),
+      this.client.from('investors').select('*').eq('active', true).order('display_name'),
+      this.client.from('properties').select('*').eq('active', true).order('created_at'),
+      this.client.from('journey_steps').select('*').order('position'),
+      this.client.from('documents').select('*').order('created_at'),
+      this.client.from('registry_requirements').select('*').order('created_at'),
+      this.client.from('debts').select('*').order('kind'),
+      this.client.from('credit_cases').select('*'),
+      this.client.from('credit_documents').select('*').order('label'),
+      this.client.from('se091').select('*'),
+      this.client.from('billing_steps').select('*').order('position'),
+      this.client.from('invoice_batches').select('*, invoice_batch_items(property_id)').order('created_at', { ascending: false }),
+      this.client.from('app_settings').select('*'),
+      this.client.from('audit_log').select('id,occurred_at,table_name,record_id,action,sector,investor_id,summary,actor_name').order('occurred_at', { ascending: false }).limit(200),
+    ]);
+    const [profiles, investors, properties, journeySteps, documents, registryRequirements, debts, creditCases, creditDocuments, se091, billingSteps, invoiceRows, settingRows, auditLog] = results.map((result, index) => unwrap(result, `Leitura ${index + 1}`));
+    const settings = Object.fromEntries(settingRows.map(item => [item.key, item.value]));
+    const invoiceBatches = invoiceRows.map(item => ({ ...item, property_ids: (item.invoice_batch_items ?? []).map(link => link.property_id) }));
+    return { profiles, investors, properties, journeySteps, documents, registryRequirements, debts, creditCases, creditDocuments, se091, billingSteps, invoiceBatches, settings, auditLog };
+  }
+
+  async createAccess(input) {
+    const { data: { session } } = await this.client.auth.getSession();
+    if (!session) throw new Error('Sessão expirada. Entre novamente.');
+    const response = await fetch(`${this.config.supabaseUrl}/functions/v1/admin-create-user`, {
+      method: 'POST',
+      headers: {
+        apikey: this.config.supabasePublishableKey,
+        Authorization: `Bearer ${session.access_token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(input),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.error || 'Não foi possível criar o acesso.');
+    return body;
+  }
+
+  async createInvestor(input) {
+    const { data, error } = await this.client.from('investors').insert(input).select().single();
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async createProperty(input) {
+    const { data, error } = await this.client.from('properties').insert(input).select().single();
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  async toggleJourneyStep(propertyId, stepCode, currentlyComplete) {
+    const { error } = await this.client.rpc('set_journey_step', { p_property_id: propertyId, p_step_code: stepCode, p_complete: !currentlyComplete });
+    if (error) throw new Error(error.message);
+  }
+
+  async toggleDocument(propertyId, code, currentlyChecked) {
+    const { error } = await this.client.from('documents')
+      .update({ checked_at: currentlyChecked ? null : new Date().toISOString(), checked_by: currentlyChecked ? null : (await this.client.auth.getUser()).data.user?.id })
+      .eq('property_id', propertyId).eq('code', code);
+    if (error) throw new Error(error.message);
+  }
+
+  async addRequirement(propertyId, description) {
+    const { error } = await this.client.from('registry_requirements').insert({ property_id: propertyId, description });
+    if (error) throw new Error(error.message);
+  }
+
+  async toggleRequirement(requirementId, currentlyResolved) {
+    const userId = (await this.client.auth.getUser()).data.user?.id;
+    const { error } = await this.client.from('registry_requirements').update({
+      resolved_at: currentlyResolved ? null : new Date().toISOString(),
+      resolved_by: currentlyResolved ? null : userId,
+    }).eq('id', requirementId);
+    if (error) throw new Error(error.message);
+  }
+
+  async updateDebt(debtId, changes) {
+    const payload = 'responsibility' in changes ? { ...changes, payment_confirmed: false, certificate_confirmed: false } : changes;
+    const { error } = await this.client.from('debts').update(payload).eq('id', debtId);
+    if (error) throw new Error(error.message);
+  }
+
+  async updateCreditCase(investorId, changes) {
+    const { error } = await this.client.from('credit_cases').upsert({ investor_id: investorId, ...changes }, { onConflict: 'investor_id' });
+    if (error) throw new Error(error.message);
+  }
+
+  async toggleCreditDocument(investorId, label, currentlyComplete) {
+    const { error } = await this.client.from('credit_documents').upsert({ investor_id: investorId, label, complete: !currentlyComplete }, { onConflict: 'investor_id,label' });
+    if (error) throw new Error(error.message);
+  }
+
+  async updateSe091(propertyId, field, checked) {
+    const payload = { property_id: propertyId, [field]: checked ? new Date().toISOString() : null };
+    if (field === 'documentation_sent_at' && !checked) payload.guarantee_release_confirmed_at = null;
+    const { error } = await this.client.from('se091').upsert(payload, { onConflict: 'property_id' });
+    if (error) throw new Error(error.message);
+  }
+
+  async toggleBillingStep(propertyId, stepCode, currentlyComplete) {
+    const { error } = await this.client.rpc('set_billing_step', { p_property_id: propertyId, p_step_code: stepCode, p_complete: !currentlyComplete });
+    if (error) throw new Error(error.message);
+  }
+
+  async createInvoiceBatch(number, propertyIds) {
+    const { error } = await this.client.rpc('create_invoice_batch', { p_invoice_number: number, p_property_ids: propertyIds });
+    if (error) throw new Error(error.message);
+  }
+
+  async addSettingDocument(kind, label) {
+    const key = kind === 'credit' ? 'credit_extra_documents' : 'extra_documents';
+    const { data: row, error: readError } = await this.client.from('app_settings').select('value').eq('key', key).maybeSingle();
+    if (readError) throw new Error(readError.message);
+    const values = Array.isArray(row?.value) ? row.value : [];
+    if (!values.includes(label)) values.push(label);
+    const { error } = await this.client.from('app_settings').upsert({ key, value: values }, { onConflict: 'key' });
+    if (error) throw new Error(error.message);
+  }
+}

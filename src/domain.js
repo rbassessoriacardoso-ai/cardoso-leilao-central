@@ -1,0 +1,250 @@
+export const ROLE = Object.freeze({
+  ADMIN: 'administrador',
+  CREDIT: 'credito',
+  FLAVIA: 'flavia',
+  PETERSON: 'peterson',
+  INVESTOR: 'investidor',
+});
+
+export const ROLE_LABEL = Object.freeze({
+  [ROLE.ADMIN]: 'Administrador',
+  [ROLE.CREDIT]: 'Crédito',
+  [ROLE.FLAVIA]: 'Flávia',
+  [ROLE.PETERSON]: 'Peterson',
+  [ROLE.INVESTOR]: 'Investidor',
+});
+
+export const ACCESS_LEVEL = Object.freeze({
+  [ROLE.ADMIN]: 'admin',
+  [ROLE.CREDIT]: 'setor',
+  [ROLE.FLAVIA]: 'setor',
+  [ROLE.PETERSON]: 'setor',
+  [ROLE.INVESTOR]: 'investidor',
+});
+
+export const MENUS = Object.freeze({
+  [ROLE.ADMIN]: ['Painel', 'Acessos', 'Investidores', 'Imóveis', 'Aprovação de crédito', 'Contratação', 'SE 091', 'Débitos', 'Faturamento', 'Histórico', 'Configurações'],
+  [ROLE.CREDIT]: ['Painel', 'Aprovação de crédito', 'Contratação', 'SE 091', 'Histórico'],
+  [ROLE.FLAVIA]: ['Painel', 'Imóveis', 'Documentação', 'Histórico'],
+  [ROLE.PETERSON]: ['Painel', 'Débitos', 'Histórico'],
+  [ROLE.INVESTOR]: ['Meus imóveis'],
+});
+
+export const SECTOR = Object.freeze({
+  GENERAL: 'geral',
+  CREDIT: 'credito',
+  REGULARIZATION: 'regularizacao',
+  DEBTS: 'debitos',
+  BILLING: 'faturamento',
+});
+
+const step = (code, label, sector) => Object.freeze({ code, label, sector });
+
+export const FLOWS = Object.freeze({
+  'À vista': Object.freeze([
+    step('proposta_feita', 'Proposta feita', SECTOR.GENERAL),
+    step('lance_pago', 'Lance pago', SECTOR.GENERAL),
+    step('itbi', 'ITBI', SECTOR.REGULARIZATION),
+    step('escritura', 'Escritura', SECTOR.REGULARIZATION),
+    step('entrada_registro', 'Entrada no registro', SECTOR.REGULARIZATION),
+    step('registro_concluido', 'Registro concluído', SECTOR.REGULARIZATION),
+  ]),
+  FGTS: Object.freeze([
+    step('proposta_feita', 'Proposta feita', SECTOR.GENERAL),
+    step('lance_pago', 'Lance pago', SECTOR.GENERAL),
+    step('formulario_caixa', 'Formulário CAIXA', SECTOR.CREDIT),
+    step('conformidade_caixa', 'Conformidade CAIXA', SECTOR.CREDIT),
+    step('minuta_gerada', 'Minuta gerada', SECTOR.CREDIT),
+    step('minuta_assinada', 'Minuta assinada', SECTOR.CREDIT),
+    step('itbi', 'ITBI', SECTOR.REGULARIZATION),
+    step('escritura', 'Escritura', SECTOR.REGULARIZATION),
+    step('entrada_registro', 'Entrada no registro', SECTOR.REGULARIZATION),
+    step('registro_concluido', 'Registro concluído', SECTOR.REGULARIZATION),
+  ]),
+  Financiado: Object.freeze([
+    step('proposta_feita', 'Proposta feita', SECTOR.GENERAL),
+    step('lance_pago', 'Lance pago', SECTOR.GENERAL),
+    step('envio_documentos', 'Envio de documentos', SECTOR.CREDIT),
+    step('conformidade_caixa', 'Conformidade CAIXA', SECTOR.CREDIT),
+    step('contrato_gerado', 'Contrato gerado', SECTOR.CREDIT),
+    step('contrato_assinado', 'Contrato assinado', SECTOR.CREDIT),
+    step('itbi', 'ITBI', SECTOR.REGULARIZATION),
+    step('entrada_registro', 'Entrada no registro', SECTOR.REGULARIZATION),
+    step('registro_concluido', 'Registro concluído', SECTOR.REGULARIZATION),
+  ]),
+});
+
+export const INITIAL_DOCUMENTS = Object.freeze([
+  { code: 'proposta_caixa', label: 'Proposta CAIXA', sector: SECTOR.GENERAL },
+  { code: 'certidao_onus_rgi', label: 'Certidão de ônus reais (RGI)', sector: SECTOR.REGULARIZATION },
+  { code: 'boleto_lance', label: 'Boleto do lance', sector: SECTOR.GENERAL },
+  { code: 'comprovante_pagamento', label: 'Comprovante de pagamento', sector: SECTOR.GENERAL },
+]);
+
+export const FINAL_DOCUMENTS = Object.freeze([
+  { code: 'rgi_registrado', label: 'RGI registrado em nome do comprador', sector: SECTOR.REGULARIZATION },
+  { code: 'iptu_atualizado', label: 'IPTU atualizado em nome do comprador', sector: SECTOR.REGULARIZATION },
+]);
+
+export const FINANCED_DOCUMENTS = Object.freeze([
+  { code: 'contrato_caixa_registrado', label: 'Contrato CAIXA registrado', sector: SECTOR.REGULARIZATION },
+]);
+
+export const SE091_REQUIRED_CODES = Object.freeze(['contrato_caixa_registrado', 'rgi_registrado']);
+
+export const PROPOSAL_DOCUMENTS = Object.freeze([
+  'CNH ou RG e CPF',
+  'Comprovante de residência',
+  'Certidão de estado civil',
+]);
+
+export const CREDIT_DOCUMENTS = Object.freeze([
+  { label: 'RG e CPF ou CNH', when: () => true },
+  { label: 'Certidão de nascimento ou casamento', when: () => true },
+  { label: 'Comprovante de residência', when: () => true },
+  { label: '4 contracheques', when: c => c.job === 'CLT' },
+  { label: 'Carteira de trabalho completa (ou digital)', when: c => c.job === 'CLT' },
+  { label: '12 meses de extratos bancários', when: c => c.job === 'Autônomo' },
+  { label: 'Imposto de renda e recibo', when: c => Boolean(c.ir) },
+  { label: '6 meses de extrato FGTS', when: () => true },
+]);
+
+export const CREDIT_FIELDS = Object.freeze([
+  ['email', 'E-mail'],
+  ['phone', 'Telefone'],
+  ['profession', 'Profissão'],
+  ['income', 'Renda'],
+  ['pis', 'Número do PIS'],
+]);
+
+export const BILLING_STEPS = Object.freeze([
+  ['conferencia_gerencial', 'Conferência gerencial'],
+  ['documentacao_enviada_caixa', 'Documentação enviada à CAIXA (manual)'],
+  ['ateste_autorizado', 'Ateste autorizado'],
+  ['nota_fiscal_emitida', 'Nota fiscal emitida'],
+  ['nota_fiscal_enviada', 'Nota fiscal enviada'],
+  ['comissao_recebida', 'Comissão recebida'],
+]);
+
+export const DEBT_RESPONSIBILITIES = Object.freeze(['CAIXA', 'Arrematante', 'Compartilhada', 'Sem débitos']);
+
+export function normalizeCpf(value) {
+  return String(value ?? '').replace(/\D/g, '');
+}
+
+export function isValidCpf(value) {
+  const cpf = normalizeCpf(value);
+  if (cpf.length !== 11 || /^(\d)\1{10}$/.test(cpf)) return false;
+  const digit = length => {
+    let sum = 0;
+    for (let i = 0; i < length; i += 1) sum += Number(cpf[i]) * (length + 1 - i);
+    const result = (sum * 10) % 11;
+    return result === 10 ? 0 : result;
+  };
+  return digit(9) === Number(cpf[9]) && digit(10) === Number(cpf[10]);
+}
+
+export function money(value) {
+  return Number(value || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+}
+
+export function flowFor(property) {
+  return FLOWS[property.purchase_mode] ?? FLOWS['À vista'];
+}
+
+export function completedStepCodes(state, propertyId) {
+  return new Set(state.journeySteps.filter(item => item.property_id === propertyId && item.completed_at).map(item => item.step_code));
+}
+
+export function documentsFor(state, propertyId) {
+  return state.documents.filter(item => item.property_id === propertyId);
+}
+
+export function isDocumentChecked(state, propertyId, code) {
+  return documentsFor(state, propertyId).some(item => item.code === code && item.checked_at);
+}
+
+export function progressFor(state, property) {
+  const flow = flowFor(property);
+  const completed = completedStepCodes(state, property.id);
+  return Math.round(flow.filter(item => completed.has(item.code)).length / flow.length * 100);
+}
+
+export function isRegistered(state, property) {
+  const openRequirement = state.registryRequirements.some(item => item.property_id === property.id && !item.resolved_at);
+  return completedStepCodes(state, property.id).has('registro_concluido') && !openRequirement;
+}
+
+export function se091DocumentsReady(state, property) {
+  return isRegistered(state, property) && SE091_REQUIRED_CODES.every(code => isDocumentChecked(state, property.id, code));
+}
+
+export function isSe091Complete(state, property) {
+  const record = state.se091.find(item => item.property_id === property.id);
+  return property.purchase_mode !== 'Financiado' || Boolean(record?.documentation_sent_at && record?.guarantee_release_confirmed_at && se091DocumentsReady(state, property));
+}
+
+export function debtIsComplete(debt) {
+  const needsPayment = ['CAIXA', 'Compartilhada'].includes(debt.responsibility);
+  return Boolean(debt.certificate_confirmed && (!needsPayment || debt.payment_confirmed));
+}
+
+export function debtsReleased(state, property) {
+  const completed = completedStepCodes(state, property.id);
+  return property.purchase_mode === 'À vista' ? completed.has('lance_pago') : completed.has(property.purchase_mode === 'FGTS' ? 'minuta_assinada' : 'contrato_assinado');
+}
+
+export function isReadyForBilling(state, property) {
+  const requiredDocsReady = state.documents
+    .filter(document => document.property_id === property.id && document.required)
+    .every(document => Boolean(document.checked_at));
+  const noRequirements = !state.registryRequirements.some(item => item.property_id === property.id && !item.resolved_at);
+  return isRegistered(state, property) && requiredDocsReady && noRequirements;
+}
+
+export function billingComplete(state, property) {
+  const codes = new Set(state.billingSteps.filter(item => item.property_id === property.id && item.completed_at).map(item => item.step_code));
+  return BILLING_STEPS.every(([code]) => codes.has(code));
+}
+
+export function processComplete(state, property) {
+  const debts = state.debts.filter(item => item.property_id === property.id);
+  return isReadyForBilling(state, property)
+    && debts.length === 2
+    && debts.every(debtIsComplete)
+    && isSe091Complete(state, property)
+    && billingComplete(state, property);
+}
+
+export function canManageSector(role, sector) {
+  if (role === ROLE.ADMIN) return true;
+  if (sector === SECTOR.CREDIT) return role === ROLE.CREDIT;
+  if (sector === SECTOR.REGULARIZATION || sector === SECTOR.GENERAL) return role === ROLE.FLAVIA;
+  if (sector === SECTOR.DEBTS) return role === ROLE.PETERSON;
+  return false;
+}
+
+export function nextStepAvailable(state, property, index) {
+  if (index === 0) return true;
+  const completed = completedStepCodes(state, property.id);
+  return completed.has(flowFor(property)[index - 1].code);
+}
+
+export function requiredCreditDocuments(creditCase, extra = []) {
+  const own = CREDIT_DOCUMENTS.filter(item => item.when(creditCase)).map(item => item.label);
+  const spouseProfile = { job: creditCase.spouse_job, ir: creditCase.spouse_ir };
+  const spouse = creditCase.married
+    ? CREDIT_DOCUMENTS.filter(item => item.when(spouseProfile)).map(item => `Cônjuge · ${item.label}`)
+    : [];
+  return [...own, ...spouse, ...extra];
+}
+
+export function creditCaseComplete(state, creditCase) {
+  const completed = new Set(state.creditDocuments.filter(item => item.investor_id === creditCase.investor_id && item.complete).map(item => item.label));
+  const fieldsReady = CREDIT_FIELDS.every(([key]) => String(creditCase[key] ?? '').trim());
+  return fieldsReady && requiredCreditDocuments(creditCase, state.settings.credit_extra_documents ?? []).every(label => completed.has(label));
+}
+
+export function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+}

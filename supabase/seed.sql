@@ -1,0 +1,3 @@
+-- Intencionalmente vazio.
+-- A V0.3 não distribui usuários, CPFs, senhas ou cadastros reais.
+-- Use a interface em modo demo para dados fictícios e bootstrap-owner somente para o primeiro proprietário real.

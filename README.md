@@ -1,0 +1,139 @@
+# Cardoso Leilão – Central do Investidor V0.3
+
+V0.3 desenvolvida a partir da V0.2 aprovada e preservada em `legacy/Cardoso_Leilao_V02_original.html`. Esta entrega contém uma aplicação navegável, modo demonstrativo persistente, estrutura Supabase, autenticação CPF/senha no servidor, cinco perfis, RLS, histórico e testes.
+
+**Estado da entrega:** código preparado e testável; nenhum ambiente Supabase real foi criado ou alterado. Não use dados reais até concluir a implantação, os testes de RLS, a revisão de segurança e a validação LGPD.
+
+## 1. Teste local simples — sem Supabase
+
+Este teste confirma a interface e as regras operacionais. Ele não comprova autenticação, RLS, sincronização multiusuário ou segurança de produção.
+
+1. Instale Node.js 20 ou mais recente.
+2. Abra um terminal nesta pasta.
+3. Execute `npm start`.
+4. Abra `http://127.0.0.1:8080`.
+5. Em “Contas fictícias para teste local”, escolha um dos cinco perfis e use a senha `Demo@123`.
+6. Teste as jornadas, documentos, débitos, crédito, SE 091 e faturamento.
+7. Os dados fictícios ficam no armazenamento local do navegador. Em Configurações, “Restaurar dados fictícios” volta ao estado inicial.
+
+Nunca digite CPF, senha, documento ou dado de cliente real no modo demonstrativo.
+
+## 2. Testes automatizados do código
+
+Execute:
+
+```text
+npm test
+npm run check
+```
+
+Esses testes cobrem as regras principais, a composição do SE 091, isolamento lógico de setores e a ausência de chaves privilegiadas no frontend.
+
+## 3. Teste local completo — Supabase local
+
+Este teste usa banco, Auth, Storage, Edge Functions, migrações e RLS locais. Ele exige Docker Desktop e Supabase CLI.
+
+1. Instale Docker Desktop e a Supabase CLI conforme a documentação oficial.
+2. Copie `supabase/functions/.env.example` para `supabase/functions/.env`.
+3. Substitua os exemplos por três valores:
+   - `CPF_PEPPER`: segredo aleatório com pelo menos 32 caracteres;
+   - `BOOTSTRAP_TOKEN`: outro segredo aleatório e independente;
+   - `ALLOWED_ORIGINS=http://127.0.0.1:8080,http://localhost:8080`.
+4. Nunca envie esse arquivo por mensagem e nunca o adicione ao Git.
+5. Execute `supabase start`.
+6. Execute `supabase db reset`. Esse comando recria **somente o banco local** e aplica as migrações.
+7. Execute `supabase test db` para testar as políticas RLS.
+8. Execute `supabase functions serve --env-file supabase/functions/.env`.
+9. Consulte `supabase status` e copie a URL local e a chave pública.
+10. Em `src/config.js`, altere:
+    - `mode` para `supabase`;
+    - `supabaseUrl` para a URL local, normalmente `http://127.0.0.1:54321`;
+    - `supabasePublishableKey` para a chave pública local.
+11. Execute `npm start` em outro terminal.
+12. Crie o primeiro administrador com:
+
+```text
+powershell -ExecutionPolicy Bypass -File scripts/bootstrap-owner.ps1 -SupabaseUrl http://127.0.0.1:54321 -PublishableKey SUA_CHAVE_PUBLICA_LOCAL
+```
+
+O script pede nome, CPF, senha e token sem gravar a senha em arquivo. Use somente dados fictícios no teste local.
+
+## 4. Implantação real pelo proprietário
+
+Faça estes passos somente depois que o teste local completo passar.
+
+### 4.1 Criar e vincular o projeto
+
+1. O proprietário cria a organização e o projeto no Supabase, usando uma conta institucional.
+2. Escolha a região adequada e guarde a senha do banco em um gerenciador de senhas.
+3. No terminal, autentique a Supabase CLI e vincule esta pasta ao `project-ref` do projeto.
+4. Confirme visualmente que o projeto vinculado é o projeto vazio correto.
+5. Aplique as migrações com `supabase db push --remote`.
+
+Não execute `db reset --remote` em produção: esse comando apaga os dados remotos.
+
+### 4.2 Configurar os segredos do servidor
+
+1. Gere `CPF_PEPPER` e `BOOTSTRAP_TOKEN` novos; não reutilize senhas pessoais.
+2. Configure-os em Edge Function Secrets, junto com `ALLOWED_ORIGINS=https://SEU-DOMINIO`.
+3. Segredos ficam somente no Supabase. Não os coloque em `src/config.js`.
+4. Implante `cpf-login`, `admin-create-user` e, temporariamente, `bootstrap-owner`.
+
+### 4.3 Criar o primeiro proprietário
+
+1. No menu “Connect” do projeto, copie apenas a Project URL e a chave `sb_publishable_…`.
+2. Execute `scripts/bootstrap-owner.ps1` informando a URL e essa chave pública.
+3. Digite o nome, CPF, uma senha forte e o `BOOTSTRAP_TOKEN` quando solicitado.
+4. Confirme que o administrador consegue entrar.
+5. Imediatamente depois, exclua a função `bootstrap-owner` e remova o segredo `BOOTSTRAP_TOKEN` no painel Supabase.
+6. A partir de então, novos acessos são criados na página “Acessos” por um administrador autenticado.
+
+### 4.4 Configurar e publicar o frontend
+
+1. Em `src/config.js`, use `mode: 'supabase'`.
+2. Preencha somente a Project URL e a chave pública `sb_publishable_…`.
+3. Publique esta pasta em hospedagem estática com HTTPS.
+4. Atualize `ALLOWED_ORIGINS` para o domínio final exato e remova origens locais se não forem necessárias.
+5. Teste novamente os cinco perfis com cadastros fictícios.
+
+## 5. Matriz de acesso
+
+| Perfil | Nível | Acesso principal |
+|---|---|---|
+| Administrador | admin | gestão completa, acessos e faturamento |
+| Crédito | setor | aprovação, contratação e SE 091 |
+| Flávia | setor | jornada, documentos e regularização |
+| Peterson | setor | IPTU, condomínio e certidões |
+| Investidor | investidor | somente os próprios imóveis |
+
+O isolamento é aplicado no banco. Esconder um botão na interface não é usado como controle de segurança.
+
+## 6. Validação obrigatória antes de dados reais
+
+1. `supabase db reset` e `supabase test db` passam localmente.
+2. Um investidor não enxerga outro investidor, nem faturamento interno.
+3. Peterson não enxerga crédito; Crédito não enxerga débitos; Flávia não altera SE 091.
+4. Apenas o administrador cria acessos e opera faturamento.
+5. O SE 091 não avança sem Contrato CAIXA registrado e RGI registrado.
+6. O histórico registra alterações e não aceita edição pelo frontend.
+7. A chave publicada começa com `sb_publishable_`; nenhuma `sb_secret_` aparece no navegador.
+8. Backup e restauração são testados em ambiente de homologação.
+
+## 7. Limitações atuais
+
+- Não existe integração com Gmail, WhatsApp ou sistemas da CAIXA.
+- Aprovações, atestes, pagamentos e baixas são confirmações manuais.
+- O bucket privado está preparado, mas upload de documentos reais não foi liberado na interface; faltam antivírus, retenção e validação LGPD.
+- Não há recuperação autônoma de senha porque o login não usa e-mail ou telefone. Até existir um fluxo dedicado, a redefinição deve ser administrativa e auditada.
+- Não há MFA nesta versão.
+- A aplicação ainda precisa de homologação multiusuário, teste de carga, monitoramento e auditoria independente antes de produção.
+- Alterar `CPF_PEPPER` sem migração interrompe o login dos usuários existentes.
+- Esta entrega não cria conta, domínio, hospedagem, backups ou projeto Supabase em nome do proprietário.
+
+## 8. Referências oficiais
+
+- Supabase — proteção de dados e RLS: https://supabase.com/docs/guides/database/secure-data
+- Supabase — chaves públicas e secretas: https://supabase.com/docs/guides/getting-started/api-keys
+- Supabase — desenvolvimento local: https://supabase.com/docs/guides/local-development
+- Supabase — testes pgTAP: https://supabase.com/docs/guides/local-development/cli/testing-and-linting
+- Supabase — segredos de Edge Functions: https://supabase.com/docs/guides/functions/secrets

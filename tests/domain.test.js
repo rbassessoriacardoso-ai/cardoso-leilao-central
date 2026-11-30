@@ -1,0 +1,100 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  BILLING_STEPS,
+  FLOWS,
+  ROLE,
+  SE091_REQUIRED_CODES,
+  SECTOR,
+  canManageSector,
+  creditCaseComplete,
+  debtIsComplete,
+  isValidCpf,
+  processComplete,
+  requiredCreditDocuments,
+  se091DocumentsReady,
+} from '../src/domain.js';
+
+function completeState(mode = 'Financiado') {
+  const property = { id: 'p1', investor_id: 'i1', purchase_mode: mode, sale_value: 100000, commission_rate: 5 };
+  return {
+    property,
+    state: {
+      properties: [property],
+      journeySteps: FLOWS[mode].map((step, position) => ({ property_id: 'p1', step_code: step.code, position, completed_at: '2026-01-01' })),
+      documents: [
+        { property_id: 'p1', code: 'rgi_registrado', checked_at: '2026-01-01' },
+        { property_id: 'p1', code: 'iptu_atualizado', checked_at: '2026-01-01' },
+        ...(mode === 'Financiado' ? [{ property_id: 'p1', code: 'contrato_caixa_registrado', checked_at: '2026-01-01' }] : []),
+      ],
+      registryRequirements: [],
+      debts: [
+        { property_id: 'p1', responsibility: 'CAIXA', payment_confirmed: true, certificate_confirmed: true },
+        { property_id: 'p1', responsibility: 'Arrematante', payment_confirmed: false, certificate_confirmed: true },
+      ],
+      se091: mode === 'Financiado' ? [{ property_id: 'p1', documentation_sent_at: '2026-01-01', guarantee_release_confirmed_at: '2026-01-02' }] : [],
+      billingSteps: BILLING_STEPS.map(([step_code], position) => ({ property_id: 'p1', step_code, position, completed_at: '2026-01-01' })),
+      creditDocuments: [],
+      settings: { credit_extra_documents: [] },
+    },
+  };
+}
+
+test('mantém as três jornadas aprovadas', () => {
+  assert.deepEqual(Object.keys(FLOWS), ['À vista', 'FGTS', 'Financiado']);
+  assert.equal(FLOWS['À vista'].at(-1).code, 'registro_concluido');
+  assert.equal(FLOWS.FGTS.some(step => step.code === 'minuta_assinada'), true);
+  assert.equal(FLOWS.Financiado.some(step => step.code === 'contrato_assinado'), true);
+});
+
+test('SE 091 exige exatamente contrato registrado e RGI registrado', () => {
+  assert.deepEqual(SE091_REQUIRED_CODES, ['contrato_caixa_registrado', 'rgi_registrado']);
+  const { state, property } = completeState();
+  assert.equal(se091DocumentsReady(state, property), true);
+  state.documents = state.documents.filter(document => document.code !== 'rgi_registrado');
+  assert.equal(se091DocumentsReady(state, property), false);
+});
+
+test('processo financiado só finaliza com SE 091, débitos e faturamento completos', () => {
+  const { state, property } = completeState();
+  assert.equal(processComplete(state, property), true);
+  state.se091[0].guarantee_release_confirmed_at = null;
+  assert.equal(processComplete(state, property), false);
+});
+
+test('débito CAIXA exige pagamento e certidão', () => {
+  assert.equal(debtIsComplete({ responsibility: 'CAIXA', payment_confirmed: false, certificate_confirmed: true }), false);
+  assert.equal(debtIsComplete({ responsibility: 'CAIXA', payment_confirmed: true, certificate_confirmed: true }), true);
+  assert.equal(debtIsComplete({ responsibility: 'Arrematante', payment_confirmed: false, certificate_confirmed: true }), true);
+});
+
+test('perfis setoriais não atravessam setores', () => {
+  assert.equal(canManageSector(ROLE.CREDIT, SECTOR.CREDIT), true);
+  assert.equal(canManageSector(ROLE.CREDIT, SECTOR.DEBTS), false);
+  assert.equal(canManageSector(ROLE.FLAVIA, SECTOR.REGULARIZATION), true);
+  assert.equal(canManageSector(ROLE.PETERSON, SECTOR.DEBTS), true);
+  assert.equal(canManageSector(ROLE.INVESTOR, SECTOR.GENERAL), false);
+});
+
+test('checklist de crédito muda conforme perfil profissional e cônjuge', () => {
+  const base = { job: 'CLT', ir: false, married: false, spouse_job: 'CLT', spouse_ir: false };
+  const labels = requiredCreditDocuments(base);
+  assert.equal(labels.includes('4 contracheques'), true);
+  assert.equal(labels.includes('12 meses de extratos bancários'), false);
+  assert.equal(requiredCreditDocuments({ ...base, married: true }).some(label => label.startsWith('Cônjuge · ')), true);
+});
+
+test('dossiê só fica completo com campos e documentos exigidos', () => {
+  const credit = { investor_id: 'i1', email: 'demo@example.invalid', phone: '0000', profession: 'Teste', income: 1, pis: 'DEMO', job: 'Outro', ir: false, married: false, spouse_job: 'Outro', spouse_ir: false };
+  const required = requiredCreditDocuments(credit);
+  const state = { creditDocuments: required.map(label => ({ investor_id: 'i1', label, complete: true })), settings: { credit_extra_documents: [] } };
+  assert.equal(creditCaseComplete(state, credit), true);
+  state.creditDocuments.pop();
+  assert.equal(creditCaseComplete(state, credit), false);
+});
+
+test('valida CPF sem aceitar sequências repetidas', () => {
+  assert.equal(isValidCpf('529.982.247-25'), true);
+  assert.equal(isValidCpf('111.111.111-11'), false);
+  assert.equal(isValidCpf('123'), false);
+});

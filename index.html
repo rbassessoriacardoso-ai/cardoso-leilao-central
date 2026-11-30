@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>Cardoso Leilão | Central do Investidor | V0.3</title>
+    <link rel="stylesheet" href="./styles.css">
+    <script type="importmap">
+      {
+        "imports": {
+          "@supabase/supabase-js": "https://esm.sh/@supabase/supabase-js@2.119.2"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <header class="brand-header">
+      <img src="./assets/logo.jpg" alt="Cardoso Leilão">
+      <div>
+        <b>CARDOSO LEILÃO</b>
+        <small>CENTRAL DO INVESTIDOR · V0.3</small>
+      </div>
+      <div class="header-actions">
+        <span id="mode-badge" class="pill warning">Carregando</span>
+        <button id="logout-button" class="alt hidden" type="button">Sair</button>
+      </div>
+    </header>
+
+    <section id="environment-warning" class="environment-warning hidden" role="status"></section>
+
+    <main id="login-view" class="auth-shell">
+      <form id="login-form" class="card auth-card">
+        <span class="eyebrow">Acesso seguro</span>
+        <h1>Central do Investidor</h1>
+        <p id="login-help" class="muted"></p>
+        <label for="login-cpf">CPF</label>
+        <input id="login-cpf" name="cpf" inputmode="numeric" autocomplete="username" placeholder="000.000.000-00" required>
+        <label for="login-password">Senha</label>
+        <input id="login-password" name="password" type="password" autocomplete="current-password" minlength="8" required>
+        <button id="login-button" type="submit">Entrar</button>
+        <p id="login-error" class="error" aria-live="polite"></p>
+        <details id="demo-access" class="demo-access hidden">
+          <summary>Contas fictícias para teste local</summary>
+          <div id="demo-accounts"></div>
+        </details>
+      </form>
+    </main>
+
+    <div id="app-shell" class="hidden">
+      <nav id="role-switcher" aria-label="Perfis de demonstração"></nav>
+      <nav id="main-menu" aria-label="Menu principal"></nav>
+      <main id="app" tabindex="-1"></main>
+    </div>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+    <footer>Cardoso Broker · CRECI 10936-J · Operação exclusiva CAIXA · Sem Gmail ou WhatsApp</footer>
+    <script type="module" src="./src/app.js"></script>
+  </body>
+</html>
