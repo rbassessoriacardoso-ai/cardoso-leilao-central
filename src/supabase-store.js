@@ -99,6 +99,23 @@ export class SupabaseStore {
     return body;
   }
 
+  async manageAccess(input) {
+    const { data: { session } } = await this.client.auth.getSession();
+    if (!session) throw new Error('Sessão expirada. Entre novamente.');
+    const response = await fetch(`${this.config.supabaseUrl}/functions/v1/admin-manage-user`, {
+      method: 'POST',
+      headers: {
+        apikey: this.config.supabasePublishableKey,
+        Authorization: `Bearer ${session.access_token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(input),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.error || 'Não foi possível concluir a operação.');
+    return body;
+  }
+
   async createInvestor(input) {
     const { data, error } = await this.client.from('investors').insert(input).select().single();
     if (error) throw new Error(error.message);
