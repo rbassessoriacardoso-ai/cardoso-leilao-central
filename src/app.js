@@ -233,8 +233,16 @@ function renderAccesses() {
       <div id="access-investor-field" class="hidden"><label>Investidor vinculado</label><select name="investor_id"><option value="">Selecione</option>${state.investors.map(investor => `<option value="${investor.id}">${escapeHtml(investor.display_name)}</option>`).join('')}</select></div>
     </div><div class="actions"><button type="submit">Criar acesso</button></div>
   </form>`;
-  const rows = profiles.map(item => `<tr><td>${escapeHtml(item.display_name)}</td><td>${escapeHtml(ROLE_LABEL[item.app_role] ?? item.app_role)}</td><td>${escapeHtml(item.access_level)}</td><td>${item.cpf_last4 ? `•••.${escapeHtml(item.cpf_last4)}` : 'Demonstração'}</td><td><span class="pill ${item.active ? 'ok' : 'warning'}">${item.active ? 'Ativo' : 'Inativo'}</span></td></tr>`).join('');
-  return `${form}<div class="card scroll"><table><thead><tr><th>Nome</th><th>Perfil</th><th>Nível</th><th>CPF</th><th>Status</th></tr></thead><tbody>${rows || '<tr><td colspan="5">Nenhum acesso visível.</td></tr>'}</tbody></table></div>`;
+  const manage = item => {
+    if (modeIsDemo()) return '';
+    if (item.user_id === profile.user_id) return '<td><small class="muted">Seu acesso</small></td>';
+    return `<td><form class="row" data-form="reset-password"><input type="hidden" name="user_id" value="${escapeHtml(item.user_id)}"><input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="72" required placeholder="Nova senha" aria-label="Nova senha para ${escapeHtml(item.display_name)}"><button type="submit" class="alt">Redefinir senha</button></form><button type="button" class="${item.active ? 'danger' : 'alt'}" data-action="toggle-access" data-user-id="${escapeHtml(item.user_id)}" data-active="${item.active}">${item.active ? 'Desativar' : 'Reativar'}</button></td>`;
+  };
+  const rows = profiles.map(item => `<tr><td>${escapeHtml(item.display_name)}</td><td>${escapeHtml(ROLE_LABEL[item.app_role] ?? item.app_role)}</td><td>${escapeHtml(item.access_level)}</td><td>${item.cpf_last4 ? `•••.${escapeHtml(item.cpf_last4)}` : 'Demonstração'}</td><td><span class="pill ${item.active ? 'ok' : 'warning'}">${item.active ? 'Ativo' : 'Inativo'}</span></td>${manage(item)}</tr>`).join('');
+  const manageHeader = modeIsDemo() ? '' : '<th>Ações</th>';
+  const columns = modeIsDemo() ? 5 : 6;
+  const help = modeIsDemo() ? '' : '<p class="muted">Para redefinir a senha, digite a nova senha (12 a 72 caracteres) e repasse ao usuário pessoalmente ou por telefone. Desativar bloqueia o login imediatamente e remove o acesso aos dados. Todas as ações ficam no histórico.</p>';
+  return `${form}<div class="card scroll">${help}<table><thead><tr><th>Nome</th><th>Perfil</th><th>Nível</th><th>CPF</th><th>Status</th>${manageHeader}</tr></thead><tbody>${rows || `<tr><td colspan="${columns}">Nenhum acesso visível.</td></tr>`}</tbody></table></div>`;
 }
 
 function propertySelector() {
@@ -439,6 +447,9 @@ document.addEventListener('click', async event => {
     await run(() => store.toggleJourneyStep(target.dataset.propertyId, target.dataset.stepCode, target.dataset.complete === 'true'), 'Jornada atualizada.');
   } else if (action === 'toggle-requirement') {
     await run(() => store.toggleRequirement(target.dataset.requirementId, target.dataset.resolved === 'true'), 'Exigência atualizada.');
+  } else if (action === 'toggle-access') {
+    const activate = target.dataset.active !== 'true';
+    await run(() => store.manageAccess({ action: 'set_active', user_id: target.dataset.userId, active: activate }), activate ? 'Acesso reativado.' : 'Acesso desativado.');
   } else if (action === 'reset-demo') {
     await run(() => store.resetDemo(), 'Dados fictícios restaurados.');
   }
@@ -505,6 +516,8 @@ document.addEventListener('submit', async event => {
     await run(() => store.createInvoiceBatch(data.get('invoice_number'), propertyIds), 'Lote de nota fiscal registrado.');
   } else if (kind === 'setting-document') {
     await run(() => store.addSettingDocument(data.get('kind'), data.get('label')), 'Configuração atualizada.');
+  } else if (kind === 'reset-password') {
+    await run(() => store.manageAccess({ action: 'reset_password', user_id: data.get('user_id'), password: data.get('password') }), 'Senha redefinida. Repasse a nova senha ao usuário.');
   } else if (kind === 'create-access') {
     const role = data.get('app_role');
     await run(() => store.createAccess({

@@ -94,4 +94,5 @@ footer { padding: 20px; text-align: center; color: var(--muted); }
   td, th { white-space: nowrap; }
   .journey-step { grid-template-columns: 32px 1fr; }
   .journey-step .pill { grid-column: 2; justify-self: start; }
+  .journey-step button { grid-column: 2; justify-self: start; width: auto; }
 }
