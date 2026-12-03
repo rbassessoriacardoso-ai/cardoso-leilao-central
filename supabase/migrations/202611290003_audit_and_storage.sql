@@ -89,7 +89,7 @@ on conflict (id) do update set
   file_size_limit = excluded.file_size_limit,
   allowed_mime_types = excluded.allowed_mime_types;
 
-create or replace function public.storage_path_uuid(path text, position integer)
+create or replace function public.storage_path_uuid(path text, segment_index integer)
 returns uuid
 language plpgsql
 immutable
@@ -98,7 +98,7 @@ as $$
 declare
   segment text;
 begin
-  segment := (storage.foldername(path))[position];
+  segment := (storage.foldername(path))[segment_index];
   if segment is null or segment !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$' then return null; end if;
   return segment::uuid;
 exception when others then
