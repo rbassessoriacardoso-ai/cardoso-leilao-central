@@ -6,7 +6,7 @@ const read = path => readFile(new URL(path, import.meta.url), 'utf8');
 
 test('frontend não contém chave privilegiada', async () => {
   const files = await Promise.all([
-    read('../src/config.js'), read('../src/config.example.js'), read('../src/app.js'), read('../src/supabase-store.js'),
+    read('../src/config.js'), read('../src/config.example.js'), read('../src/config.homologacao.js'), read('../src/app.js'), read('../src/supabase-store.js'),
   ]);
   const joined = files.join('\n');
   assert.doesNotMatch(joined, /sb_secret_[A-Za-z0-9_-]{10,}/);
