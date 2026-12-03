@@ -1,4 +1,12 @@
-import { corsFor, cpfAlias, isValidCpf, json, publicClient } from '../_shared/security.ts';
+import { adminClient, corsFor, cpfAlias, isValidCpf, json, publicClient } from '../_shared/security.ts';
+
+const GENERIC_ERROR = 'CPF ou senha inválidos.';
+const BLOCKED_ERROR = 'Muitas tentativas. Aguarde 15 minutos e tente de novo.';
+
+function clientIp(req: Request): string | null {
+  const forwarded = req.headers.get('x-forwarded-for');
+  return forwarded ? forwarded.split(',')[0].trim() || null : null;
+}
 
 Deno.serve(async (req: Request) => {
   const cors = corsFor(req);
@@ -9,16 +17,29 @@ Deno.serve(async (req: Request) => {
   try {
     const body = await req.json();
     if (!isValidCpf(body.cpf) || typeof body.password !== 'string') {
-      return json({ error: 'CPF ou senha inválidos.' }, 401, cors.headers);
+      return json({ error: GENERIC_ERROR }, 401, cors.headers);
     }
-    const { email } = await cpfAlias(body.cpf);
+    const { digest, email } = await cpfAlias(body.cpf);
+    const ip = clientIp(req);
+    const admin = adminClient();
+
+    const { data: blocked, error: blockError } = await admin.rpc('login_is_blocked', { p_cpf_hash: digest, p_ip: ip });
+    if (blockError) throw blockError;
+    if (blocked) {
+      await admin.rpc('login_record_attempt', { p_cpf_hash: digest, p_ip: ip, p_success: false, p_blocked: true });
+      return json({ error: BLOCKED_ERROR }, 429, { ...cors.headers, 'Retry-After': '900' });
+    }
+
     const { data, error } = await publicClient().auth.signInWithPassword({ email, password: body.password });
-    if (error || !data.session) return json({ error: 'CPF ou senha inválidos.' }, 401, cors.headers);
+    const success = !error && !!data.session;
+    await admin.rpc('login_record_attempt', { p_cpf_hash: digest, p_ip: ip, p_success: success });
+    if (!success) return json({ error: GENERIC_ERROR }, 401, cors.headers);
+
     return json({
-      access_token: data.session.access_token,
-      refresh_token: data.session.refresh_token,
-      expires_in: data.session.expires_in,
-      token_type: data.session.token_type,
+      access_token: data.session!.access_token,
+      refresh_token: data.session!.refresh_token,
+      expires_in: data.session!.expires_in,
+      token_type: data.session!.token_type,
     }, 200, cors.headers);
   } catch (error) {
     console.error('cpf-login failed', error instanceof Error ? error.message : 'unknown');
