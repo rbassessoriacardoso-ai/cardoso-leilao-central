@@ -1,0 +1,80 @@
+# Implanta banco (migrações) e Edge Functions no Supabase.
+# Roda só manualmente: Actions > "Implantar no Supabase" > Run workflow.
+#
+# Segredos necessários (Settings > Secrets and variables > Actions), por ambiente:
+#   SUPABASE_ACCESS_TOKEN  token pessoal do Supabase (Account > Access Tokens)
+#   SUPABASE_DB_PASSWORD   senha do banco definida ao criar o projeto
+#   SUPABASE_PROJECT_REF   identificador do projeto (o trecho antes de .supabase.co)
+#
+# Os segredos das funções (CPF_PEPPER, BOOTSTRAP_TOKEN, ALLOWED_ORIGINS) são
+# cadastrados direto no painel do Supabase e nunca passam por aqui.
+
+name: Implantar no Supabase
+
+on:
+  workflow_dispatch:
+    inputs:
+      ambiente:
+        description: Ambiente de destino
+        type: choice
+        options: [homologacao]
+        default: homologacao
+      incluir_bootstrap:
+        description: Publicar também a função bootstrap-owner (só para criar o primeiro Administrador)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-supabase-${{ inputs.ambiente }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.ambiente }}
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+      PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Testes do repositório
+        run: |
+          npm test
+          npm run check
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      - name: Vincular projeto
+        run: supabase link --project-ref "$PROJECT_REF" --password "$SUPABASE_DB_PASSWORD"
+
+      - name: Migrações pendentes
+        run: supabase migration list --password "$SUPABASE_DB_PASSWORD"
+
+      # Nunca usar db reset contra o ambiente remoto.
+      - name: Aplicar migrações
+        run: supabase db push --password "$SUPABASE_DB_PASSWORD"
+
+      - name: Publicar Edge Functions
+        run: |
+          supabase functions deploy cpf-login --project-ref "$PROJECT_REF"
+          supabase functions deploy admin-create-user --project-ref "$PROJECT_REF"
+          supabase functions deploy admin-manage-user --project-ref "$PROJECT_REF"
+
+      - name: Publicar bootstrap-owner (temporário)
+        if: ${{ inputs.incluir_bootstrap }}
+        run: supabase functions deploy bootstrap-owner --project-ref "$PROJECT_REF"
+
+      - name: Remover bootstrap-owner
+        if: ${{ !inputs.incluir_bootstrap }}
+        run: supabase functions delete bootstrap-owner --project-ref "$PROJECT_REF" || echo "bootstrap-owner não estava publicada"
