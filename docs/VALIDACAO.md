@@ -97,6 +97,6 @@ Os 5 perfis foram logados no modo Supabase local, e cada página de menu foi abe
 
 ## Observações para decidir depois
 
-- O frontend carrega o `supabase-js` do CDN esm.sh. Recomendo hospedar essa biblioteca junto do site antes da produção, para não depender de um terceiro.
+- ~~O frontend carrega o `supabase-js` do CDN esm.sh.~~ Resolvido na etapa 4: a biblioteca agora fica em `vendor/supabase-js.js` (regerar com `scripts/build-vendor.sh`).
 - O Investidor vê os botões "Concluir" desativados nas etapas. Funciona, mas pode confundir. Uma opção é esconder os botões para esse perfil.
 - O limite por IP usa o primeiro endereço de `x-forwarded-for`. Na homologação, conferir como o Supabase hospedado preenche esse cabeçalho.
