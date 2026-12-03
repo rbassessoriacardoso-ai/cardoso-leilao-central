@@ -52,28 +52,28 @@ jobs:
 
       - uses: supabase/setup-cli@v1
         with:
-          version: latest
+          version: 3.5.0
 
       - name: Vincular projeto
-        run: supabase link --project-ref "$PROJECT_REF" --password "$SUPABASE_DB_PASSWORD"
+        run: supabase link --project-ref "$PROJECT_REF" --yes
 
       - name: Migrações pendentes
-        run: supabase migration list --password "$SUPABASE_DB_PASSWORD"
+        run: supabase migration list --remote --password "$SUPABASE_DB_PASSWORD"
 
       # Nunca usar db reset contra o ambiente remoto.
       - name: Aplicar migrações
-        run: supabase db push --password "$SUPABASE_DB_PASSWORD"
+        run: supabase db push --remote --password "$SUPABASE_DB_PASSWORD" --yes
 
       - name: Publicar Edge Functions
         run: |
-          supabase functions deploy cpf-login --project-ref "$PROJECT_REF"
-          supabase functions deploy admin-create-user --project-ref "$PROJECT_REF"
-          supabase functions deploy admin-manage-user --project-ref "$PROJECT_REF"
+          supabase functions deploy cpf-login --use-api --yes
+          supabase functions deploy admin-create-user --use-api --yes
+          supabase functions deploy admin-manage-user --use-api --yes
 
       - name: Publicar bootstrap-owner (temporário)
         if: ${{ inputs.incluir_bootstrap }}
-        run: supabase functions deploy bootstrap-owner --project-ref "$PROJECT_REF"
+        run: supabase functions deploy bootstrap-owner --use-api --yes
 
       - name: Remover bootstrap-owner
         if: ${{ !inputs.incluir_bootstrap }}
-        run: supabase functions delete bootstrap-owner --project-ref "$PROJECT_REF" || echo "bootstrap-owner não estava publicada"
+        run: supabase functions delete bootstrap-owner --yes || echo "bootstrap-owner não estava publicada"
