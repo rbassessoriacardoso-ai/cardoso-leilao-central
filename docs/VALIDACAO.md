@@ -33,3 +33,50 @@ Motivo: Docker, Supabase CLI, PostgreSQL e Deno não estão instalados no ambien
 - backup, restauração, monitoramento, teste de carga ou auditoria independente.
 
 Nenhuma dessas ações deve ser considerada concluída apenas porque o código foi entregue.
+
+---
+
+# Validação local completa (03/12/2026)
+
+Ambiente: Supabase CLI 3.5.0 com Docker (Postgres 17), Deno 2.9.6. Somente dados fictícios.
+
+## Correção necessária
+
+- `202611290003_audit_and_storage.sql`: a função `storage_path_uuid(path text, position integer)` não compilava, porque `position` é palavra reservada no Postgres (`syntax error at or near "position"`). O parâmetro foi renomeado para `segment_index`. Sem essa correção, `supabase db reset` e `db push` falham na terceira migração.
+
+## Executado
+
+- `supabase start` / aplicação das 3 migrações e do seed vazio: aprovado (após a correção acima).
+- `supabase test db`: 11/11 testes pgTAP de RLS aprovados.
+- `deno check` das 3 Edge Functions: aprovado.
+- Edge Functions executadas localmente com Deno (ver observação abaixo):
+  - `bootstrap-owner`: sem token → 401; com token → 201; segunda execução → 409 (bloqueado).
+  - `cpf-login`: senha errada e CPF inexistente → 401 com a mesma mensagem genérica; origem não autorizada → 403; login válido → token.
+  - `admin-create-user`: Administrador cria Crédito, Flávia, Peterson e Investidor → 201; Crédito tentando criar acesso → 403; senha curta → 400; Investidor sem cadastro vinculado → 400.
+- Isolamento por perfil via API REST, com 2 investidores e 2 imóveis fictícios (1 Financiado, 1 À vista):
+
+| Tabela | Admin | Crédito | Flávia | Peterson | Investidor 1 |
+| --- | --- | --- | --- | --- | --- |
+| properties | 2 | 2 | 2 | 2 | 1 |
+| journey_steps | 15 | 15 | 15 | 15 | 9 |
+| documents | 13 | 3 | 13 | 0 | 7 |
+| debts | 4 | 0 | 0 | 4 | 2 |
+| credit_cases | 2 | 2 | 0 | 0 | 1 |
+| se091 | 1 | 1 | 0 | 0 | 1 |
+| billing_steps | 12 | 0 | 0 | 0 | 0 |
+| audit_log | todos | setor | setor | setor | 0 |
+| login_identifiers | negado | negado | negado | negado | negado |
+
+- Escritas bloqueadas: Investidor alterando imóvel (de outro ou próprio) → 0 linhas; Peterson alterando dossiê de crédito → 0 linhas; DELETE em `audit_log` → 403.
+- Regras de fluxo no banco: pular etapa → "Conclua a etapa anterior primeiro"; Lance pago sem documentos iniciais → bloqueado; Peterson concluindo etapa → bloqueado; Crédito no faturamento → bloqueado; faturamento antes do registro → bloqueado.
+
+## Observação de ambiente
+
+O `supabase functions serve` não carregou as funções neste ambiente de nuvem porque o proxy de rede usa um certificado próprio que o container do Edge Runtime não reconhece. As funções foram executadas com Deno diretamente, contra o mesmo Supabase local. Em um computador comum ou no Supabase hospedado isso não ocorre.
+
+## Ainda pendente
+
+- QA visual dos 5 perfis no navegador (desktop e celular).
+- Limite de tentativas no login por CPF.
+- Procedimento de redefinição de senha e desligamento de usuário.
+- Toda a implantação real (Supabase hospedado, segredos, HTTPS, backups, LGPD).
