@@ -191,6 +191,80 @@ function propertyCard(property) {
   </article>`;
 }
 
+const PHASES = Object.freeze([
+  { key: 'arremate', label: 'Arremate', sector: SECTOR.GENERAL },
+  { key: 'credito', label: 'Crédito CAIXA', sector: SECTOR.CREDIT },
+  { key: 'regularizacao', label: 'Regularização', sector: SECTOR.REGULARIZATION },
+  { key: 'concluido', label: 'Registro concluído', sector: null },
+]);
+
+function phaseOf(property) {
+  const flow = flowFor(property);
+  const completed = completedStepCodes(state, property.id);
+  const index = flow.findIndex(item => !completed.has(item.code));
+  if (index === -1) return { phase: 'concluido', index: flow.length, step: null, flow, completed };
+  const phase = PHASES.find(item => item.sector === flow[index].sector)?.key ?? 'regularizacao';
+  return { phase, index, step: flow[index], flow, completed };
+}
+
+function stepBlocked(property, index) {
+  const flow = flowFor(property);
+  const item = flow[index];
+  if (!item) return true;
+  const initialReady = INITIAL_DOCUMENTS.every(document => isDocumentChecked(state, property.id, document.code));
+  const openRequirement = state.registryRequirements.some(entry => entry.property_id === property.id && !entry.resolved_at);
+  return profile.app_role === ROLE.INVESTOR || !canManageSector(profile.app_role, item.sector) || !nextStepAvailable(state, property, index) || (index === 1 && !initialReady) || (item.code === 'registro_concluido' && openRequirement);
+}
+
+function kanbanCard(property) {
+  const info = phaseOf(property);
+  const progress = progressFor(state, property);
+  const dots = info.flow.map(item => `<i class="${info.completed.has(item.code) ? 'done' : item === info.step ? 'now' : ''}" title="${escapeHtml(item.label)}"></i>`).join('');
+  const advance = info.step && !stepBlocked(property, info.index)
+    ? `<button type="button" class="kanban-advance" data-action="toggle-step" data-property-id="${property.id}" data-step-code="${info.step.code}" data-complete="false">Concluir ${escapeHtml(info.step.label)}</button>`
+    : '';
+  return `<article class="kanban-card">
+    <div class="row between"><span class="pill">${escapeHtml(property.purchase_mode)}</span><small>${progress}%</small></div>
+    <h4>${escapeHtml(property.name)}</h4>
+    <p class="kanban-meta">${escapeHtml(investorName(property.investor_id))} · ${money(property.sale_value)}</p>
+    <div class="kanban-dots">${dots}</div>
+    <p class="kanban-next">${info.step ? `Próxima etapa: <b>${escapeHtml(info.step.label)}</b>` : '<b>Processo finalizado</b>'}</p>
+    <div class="kanban-actions">${advance}<button type="button" class="alt" data-action="select-property" data-property-id="${property.id}">Abrir</button></div>
+  </article>`;
+}
+
+function renderKanban() {
+  if (!state.properties.length) return '<div class="card empty">Nenhum imóvel visível para este perfil.</div>';
+  const columns = PHASES.map(phase => {
+    const items = state.properties.filter(property => phaseOf(property).phase === phase.key);
+    return `<section class="kanban-column kanban-${phase.key}"><header><span>${escapeHtml(phase.label)}</span><b>${items.length}</b></header>${items.map(kanbanCard).join('') || '<p class="kanban-empty">Nenhum imóvel nesta fase.</p>'}</section>`;
+  }).join('');
+  return `<h2 class="section-title">Quadro de imóveis</h2><div class="kanban">${columns}</div>`;
+}
+
+function renderInvestorTimeline(property) {
+  const info = phaseOf(property);
+  const phases = PHASES.filter(phase => phase.key === 'concluido' || info.flow.some(item => item.sector === phase.sector));
+  const currentIndex = phases.findIndex(phase => phase.key === info.phase);
+  const steps = phases.map((phase, index) => {
+    const status = index < currentIndex || info.phase === 'concluido' ? 'done' : index === currentIndex ? 'now' : '';
+    return `<li class="${status}"><span class="timeline-dot">${status === 'done' ? '✓' : index + 1}</span><span class="timeline-label">${escapeHtml(phase.label)}</span></li>`;
+  }).join('');
+  const phaseSteps = info.phase === 'concluido' ? [] : info.flow.filter(item => item.sector === info.step.sector);
+  const chips = phaseSteps.map(item => `<span class="chip ${info.completed.has(item.code) ? 'done' : item === info.step ? 'now' : ''}">${info.completed.has(item.code) ? '✓ ' : ''}${escapeHtml(item.label)}</span>`).join('');
+  const doneCount = info.flow.filter(item => info.completed.has(item.code)).length;
+  return `<section class="card timeline-card">
+    <div class="row between"><div><span class="eyebrow">${escapeHtml(property.purchase_mode)} · ${money(property.sale_value)}</span><h2>${escapeHtml(property.name)}</h2></div><span class="pill ${info.phase === 'concluido' ? 'ok' : 'warning'}">${info.phase === 'concluido' ? 'Imóvel registrado' : 'Em andamento'}</span></div>
+    <ol class="timeline">${steps}</ol>
+    <div class="timeline-now">${info.step ? `<small>Agora estamos em</small><b>${escapeHtml(info.step.label)}</b>` : '<small>Parabéns!</small><b>Registro concluído</b>'}<span>${doneCount} de ${info.flow.length} etapas concluídas</span><div class="bar"><i style="width:${progressFor(state, property)}%"></i></div>${chips ? `<div class="chips">${chips}</div>` : ''}</div>
+  </section>`;
+}
+
+function investorPropertyTabs() {
+  if (state.properties.length < 2) return '';
+  return `<div class="property-tabs">${state.properties.map(property => `<button type="button" class="${property.id === selectedPropertyId ? 'active' : 'alt'}" data-action="select-property" data-property-id="${property.id}">${escapeHtml(property.name)}</button>`).join('')}</div>`;
+}
+
 function renderDashboard() {
   const registered = state.properties.filter(property => isRegistered(state, property)).length;
   const debtComplete = state.properties.filter(property => {
@@ -206,7 +280,7 @@ function renderDashboard() {
       + metric('Registros concluídos', registered)
       + metric('Débitos concluídos', debtComplete)
       + (profile.app_role === ROLE.ADMIN ? metric('Comissões previstas', money(commissions)) : '');
-  return `<div class="grid">${creditMetrics}</div><div class="grid">${state.properties.map(propertyCard).join('') || '<div class="card empty">Nenhum imóvel visível para este perfil.</div>'}</div>`;
+  return `<div class="grid">${creditMetrics}</div>${renderKanban()}`;
 }
 
 function renderInvestors() {
@@ -263,6 +337,9 @@ function renderPropertyWorkspace() {
       <div><label>Investidor</label><select name="investor_id">${state.investors.map(investor => `<option value="${investor.id}">${escapeHtml(investor.display_name)}</option>`).join('')}</select></div>
     </div><div class="actions"><button type="submit">Cadastrar imóvel</button></div>
   </form>` : '';
+  if (profile.app_role === ROLE.INVESTOR) {
+    return `${investorPropertyTabs()}${renderInvestorTimeline(property)}${renderDocuments(property)}${renderRequirements(property)}${renderDebts(property)}`;
+  }
   let details = `${propertySelector()}${form}${renderPropertySummary(property)}`;
   if (page !== 'Débitos') details += renderJourney(property) + renderDocuments(property) + renderRequirements(property);
   if (page !== 'Documentação' && page !== 'Imóveis' || profile.app_role === ROLE.INVESTOR) details += renderDebts(property);
@@ -276,12 +353,9 @@ function renderPropertySummary(property) {
 
 function renderJourney(property) {
   const completed = completedStepCodes(state, property.id);
-  const initialReady = INITIAL_DOCUMENTS.every(document => isDocumentChecked(state, property.id, document.code));
-  const openRequirement = state.registryRequirements.some(item => item.property_id === property.id && !item.resolved_at);
   const rows = flowFor(property).map((item, index) => {
     const done = completed.has(item.code);
-    const roleAllowed = canManageSector(profile.app_role, item.sector);
-    const blocked = profile.app_role === ROLE.INVESTOR || !roleAllowed || !nextStepAvailable(state, property, index) || (index === 1 && !initialReady) || (item.code === 'registro_concluido' && openRequirement);
+    const blocked = stepBlocked(property, index);
     return `<div class="journey-step ${done ? 'complete' : ''}"><span class="journey-number">${index + 1}</span><div><b>${escapeHtml(item.label)}</b><br><small>${escapeHtml(item.sector)}</small></div><button type="button" class="${done ? 'alt' : ''}" data-action="toggle-step" data-property-id="${property.id}" data-step-code="${item.code}" data-complete="${done}" ${blocked ? 'disabled' : ''}>${done ? 'Reabrir' : 'Concluir'}</button></div>`;
   }).join('');
   return `<section class="card"><h3>Jornada de aquisição</h3><div class="journey">${rows}</div><p class="muted">A sequência, as dependências e os setores responsáveis são validados também no banco real.</p></section>`;
