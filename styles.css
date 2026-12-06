@@ -161,3 +161,59 @@ main button:disabled { background: #E9E2D4; color: #7d7563; }
 #login-view .error { color: #FF9B9B; }
 body:has(#login-view:not(.hidden)) { background: #06112B; }
 body:has(#login-view:not(.hidden)) footer { color: #5A6684; }
+
+/* ===== Quadro Kanban (equipe) ===== */
+.section-title { font-family: 'Instrument Serif', Georgia, serif; font-weight: 400; font-size: 26px; margin: 22px 0 12px; color: #06112B; }
+.kanban { display: grid; grid-template-columns: repeat(4, minmax(240px, 1fr)); gap: 14px; overflow-x: auto; padding-bottom: 8px; scroll-snap-type: x mandatory; }
+.kanban-column { background: #EFE8DA; border-radius: 16px; padding: 12px; min-height: 220px; scroll-snap-align: start; display: flex; flex-direction: column; gap: 10px; }
+.kanban-column > header { display: flex; justify-content: space-between; align-items: center; padding: 4px 4px 8px; border-bottom: 3px solid #0B1D45; font-weight: 700; font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: #0B1A38; }
+.kanban-column > header b { background: #0B1D45; color: #F4CF72; border-radius: 20px; padding: 2px 10px; font-size: 12px; }
+.kanban-credito > header { border-bottom-color: #2F5DA8; }
+.kanban-regularizacao > header { border-bottom-color: var(--gold); }
+.kanban-concluido > header { border-bottom-color: var(--success); }
+.kanban-card { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 14px; box-shadow: 0 6px 16px rgba(11,26,56,.06); transition: transform .15s, box-shadow .15s; }
+.kanban-card:hover { transform: translateY(-2px); box-shadow: 0 12px 24px rgba(11,26,56,.10); }
+.kanban-card h4 { margin: 10px 0 4px; font-size: 16px; }
+.kanban-meta { margin: 0; color: var(--muted); font-size: 13px; }
+.kanban-dots { display: flex; gap: 4px; margin: 12px 0 8px; }
+.kanban-dots i { flex: 1; height: 6px; border-radius: 6px; background: #EEE6D6; }
+.kanban-dots i.done { background: var(--gold); }
+.kanban-dots i.now { background: #0B1D45; }
+.kanban-next { margin: 0 0 10px; font-size: 13px; }
+.kanban-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.kanban-actions button { padding: 7px 10px; font-size: 13px; }
+.kanban-advance { background: #0B1D45; color: #F4CF72; }
+.kanban-empty { color: var(--muted); font-size: 13px; text-align: center; padding: 18px 6px; border: 1px dashed #D9CFBC; border-radius: 12px; margin: 0; }
+
+/* ===== Linha do tempo (investidor) ===== */
+.property-tabs { display: flex; gap: 8px; overflow-x: auto; margin-bottom: 12px; }
+.property-tabs button { white-space: nowrap; border-radius: 30px; }
+.property-tabs button.alt { background: #fff; color: #0B1A38; border: 1px solid #D9CFBC; }
+.property-tabs button.active { background: #0B1D45; color: #F4CF72; }
+.timeline-card { padding: 24px; }
+.timeline-card h2 { font-family: 'Instrument Serif', Georgia, serif; font-weight: 400; font-size: 30px; margin: 4px 0 0; }
+.timeline { list-style: none; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 0; margin: 26px 0 18px; position: relative; }
+.timeline::before { content: ''; position: absolute; top: 21px; left: 12%; right: 12%; height: 3px; background: #EEE6D6; }
+.timeline li { position: relative; display: grid; justify-items: center; gap: 8px; text-align: center; }
+.timeline-dot { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: #fff; border: 3px solid #EEE6D6; font-weight: 800; color: #8a8270; z-index: 1; }
+.timeline li.done .timeline-dot { background: var(--gold); border-color: var(--gold); color: #0B1A38; }
+.timeline li.now .timeline-dot { background: #0B1D45; border-color: #0B1D45; color: #F4CF72; box-shadow: 0 0 0 6px rgba(233,178,59,.25); }
+.timeline-label { font-size: 13px; font-weight: 600; color: var(--muted); }
+.timeline li.now .timeline-label, .timeline li.done .timeline-label { color: #0B1A38; }
+.timeline-now { background: linear-gradient(135deg,#06112B,#0B1D45); color: #F3F5FA; border-radius: 14px; padding: 18px; display: grid; gap: 8px; }
+.timeline-now small { color: #AFC0E2; text-transform: uppercase; letter-spacing: .12em; font-size: 11px; font-weight: 700; }
+.timeline-now b { font-family: 'Instrument Serif', Georgia, serif; font-weight: 400; font-style: italic; font-size: 30px; color: #F4CF72; line-height: 1.1; }
+.timeline-now > span { color: #AFC0E2; font-size: 13px; }
+.timeline-now .bar { background: rgba(255,255,255,.12); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.chip { font-size: 12px; padding: 5px 10px; border-radius: 20px; border: 1px solid rgba(175,192,226,.35); color: #AFC0E2; }
+.chip.done { background: rgba(233,178,59,.15); border-color: rgba(233,178,59,.5); color: #F4CF72; }
+.chip.now { background: #F4CF72; color: #0B1A38; border-color: #F4CF72; font-weight: 700; }
+@media (max-width: 650px) {
+  .kanban { grid-template-columns: repeat(4, 82%); }
+  .timeline-card { padding: 18px; }
+  .timeline-dot { width: 36px; height: 36px; font-size: 13px; }
+  .timeline::before { top: 17px; }
+  .timeline-label { font-size: 11px; }
+  .timeline-now b { font-size: 26px; }
+}
