@@ -324,9 +324,8 @@ function propertySelector() {
 }
 
 function renderPropertyWorkspace() {
-  if (!state.properties.length) return '<div class="card empty">Nenhum imóvel disponível.</div>';
-  const property = state.properties.find(item => item.id === selectedPropertyId) ?? state.properties[0];
   const showForm = page === 'Imóveis' && profile.app_role === ROLE.ADMIN;
+  const property = state.properties.find(item => item.id === selectedPropertyId) ?? state.properties[0];
   const form = showForm ? `<form class="card" data-form="add-property">
     <h3>Novo imóvel CAIXA</h3>
     <div class="field-grid">
@@ -337,6 +336,10 @@ function renderPropertyWorkspace() {
       <div><label>Investidor</label><select name="investor_id">${state.investors.map(investor => `<option value="${investor.id}">${escapeHtml(investor.display_name)}</option>`).join('')}</select></div>
     </div><div class="actions"><button type="submit">Cadastrar imóvel</button></div>
   </form>` : '';
+  if (!property) {
+    if (!showForm) return '<div class="card empty">Nenhum imóvel disponível.</div>';
+    return state.investors.length ? `${form}<div class="card empty">Nenhum imóvel cadastrado ainda.</div>` : '<div class="card empty">Cadastre um investidor em Investidores antes do primeiro imóvel.</div>';
+  }
   if (profile.app_role === ROLE.INVESTOR) {
     return `${investorPropertyTabs()}${renderInvestorTimeline(property)}${renderDocuments(property)}${renderRequirements(property)}${renderDebts(property)}`;
   }
