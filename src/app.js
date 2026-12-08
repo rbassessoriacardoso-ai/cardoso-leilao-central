@@ -521,11 +521,11 @@ function renderCrm() {
   }).join('');
   const negotiated = state.investors.filter(isNegotiated).length;
   const lost = leads.filter(item => item.crm_stage === LOST).length;
-  return `<p class="muted page-intro">Todo contato entra aqui. Ao marcar como <b>Negociado</b>, a pessoa vai para Investidores com os mesmos dados, sem recadastro.</p>
+  return `<p class="muted page-intro">Todo contato entra aqui. Quando o status muda de <b>Lead</b> para <b>Investidor</b> (ou você clica em Negociado), a pessoa sai do funil e vai para Investidores com os mesmos dados, sem recadastro.</p>
     ${canEditPeople() ? leadForm() : ''}
     <div class="filter-bar" role="group" aria-label="Filtrar por origem"><span>Origem</span>${filters}</div>
     <div class="kanban crm-kanban">${columns}
-      <section class="kanban-column crm-column crm-done"><header><span>Negociados</span><b>${negotiated}</b></header><p class="kanban-empty">Clientes convertidos ficam em <button type="button" class="link" data-action="go" data-page="Investidores">Investidores</button>.</p>${lost ? `<p class="kanban-empty">${lost} ${lost === 1 ? 'contato perdido' : 'contatos perdidos'} (fora do funil).</p>` : ''}</section>
+      <section class="kanban-column crm-column crm-done"><header><span>Finalizados · investidores</span><b>${negotiated}</b></header><p class="kanban-empty">Clientes convertidos ficam em <button type="button" class="link" data-action="go" data-page="Investidores">Investidores</button>.</p>${lost ? `<p class="kanban-empty">${lost} ${lost === 1 ? 'contato perdido' : 'contatos perdidos'} (fora do funil).</p>` : ''}</section>
     </div>`;
 }
 
@@ -561,8 +561,19 @@ function personForm(person) {
   const edit = canEditPeople();
   const dis = edit ? '' : 'disabled';
   const field = (label, name, extra = '') => `<div><label>${label}</label><input name="${name}" value="${escapeHtml(person[name] ?? '')}" ${extra} ${dis}></div>`;
+  const negotiated = isNegotiated(person);
+  const canConvert = profile.app_role === ROLE.ADMIN;
+  const status = `<div class="status-switch">
+      <label for="person-status-${person.id}">Status</label>
+      <select id="person-status-${person.id}" data-action="person-status" data-investor-id="${person.id}" ${canConvert ? '' : 'disabled'}>
+        <option value="lead" ${negotiated ? '' : 'selected'}>Lead (no CRM)</option>
+        <option value="investidor" ${negotiated ? 'selected' : ''}>Investidor (negociado)</option>
+      </select>
+      <small class="muted">${negotiated ? 'Está em Investidores e saiu do funil do CRM.' : 'Ao mudar para Investidor, sai do funil do CRM e entra automaticamente em Investidores.'}</small>
+    </div>`;
   return `<form class="card" data-form="investor-data" data-investor-id="${person.id}">
     <h3>Dados pessoais</h3>
+    ${status}
     <div class="field-grid">
       ${field('Nome', 'display_name', 'required minlength="2" maxlength="160"')}
       <div><label>CPF</label><input name="cpf" value="${escapeHtml(formatCpf(person.cpf))}" inputmode="numeric" autocomplete="off" placeholder="000.000.000-00" ${dis}></div>
@@ -629,7 +640,7 @@ function renderInvestorFile() {
       <div><span class="tag ${negotiated ? 'tag-ok' : 'tag-wait'}">${negotiated ? 'Cliente negociado' : `Lead · ${escapeHtml(person.crm_stage)}`}</span>
       <h2 class="file-name">${escapeHtml(person.display_name)}</h2>
       <small class="muted">${[person.origin && `Veio de ${person.origin}`, person.created_at && `cadastro em ${formatDate(person.created_at)}`, person.converted_at && `negociado em ${formatDate(person.converted_at)}`].filter(Boolean).map(escapeHtml).join(' · ')}</small></div>
-      ${!negotiated && profile.app_role === ROLE.ADMIN ? `<button type="button" class="kanban-advance" data-action="convert-lead" data-investor-id="${person.id}">Marcar como negociado</button>` : ''}
+      ${!negotiated && profile.app_role === ROLE.ADMIN ? `<button type="button" class="kanban-advance" data-action="convert-lead" data-investor-id="${person.id}">Mudar para Investidor</button>` : ''}
     </div>
     <div class="file-grid">
       <div>${personForm(person)}</div>
@@ -863,7 +874,7 @@ document.addEventListener('click', async event => {
   } else if (action === 'request-credit') {
     await run(() => store.requestCredit(target.dataset.investorId), 'Análise de crédito aberta. Ela aparece para o Crédito.');
   } else if (action === 'convert-lead') {
-    await run(() => store.updateInvestor(target.dataset.investorId, { crm_stage: NEGOTIATED }), 'Cliente marcado como negociado. Ele agora está em Investidores.');
+    await run(() => store.updateInvestor(target.dataset.investorId, { crm_stage: NEGOTIATED }), 'Status alterado para Investidor. Saiu do CRM e entrou em Investidores.');
   } else if (action === 'select-investor') {
     selectedInvestorId = target.dataset.investorId;
     page = 'Aprovação de crédito';
@@ -884,7 +895,12 @@ document.addEventListener('change', async event => {
   const target = event.target.closest('[data-action]');
   if (!target) return;
   const action = target.dataset.action;
-  if (action === 'lead-stage') {
+  if (action === 'person-status') {
+    const toInvestor = target.value === 'investidor';
+    await run(() => store.updateInvestor(target.dataset.investorId, { crm_stage: toInvestor ? NEGOTIATED : 'Em negociação' }),
+      toInvestor ? 'Status alterado para Investidor. Saiu do CRM e entrou em Investidores.' : 'Status alterado para Lead. Voltou para o CRM em "Em negociação".');
+    render();
+  } else if (action === 'lead-stage') {
     await run(() => store.updateInvestor(target.dataset.investorId, { crm_stage: target.value }), target.value === NEGOTIATED ? 'Cliente marcado como negociado.' : 'Etapa atualizada.');
   } else if (action === 'property-selector') {
     selectedPropertyId = target.value;
