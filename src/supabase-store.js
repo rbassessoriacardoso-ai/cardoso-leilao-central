@@ -26,6 +26,8 @@ function unwrap(result, context) {
   return result.data ?? [];
 }
 
+const BUCKET = 'cardoso-private-documents';
+
 export class SupabaseStore {
   constructor(config) {
     assertConfigured(config);
@@ -82,11 +84,12 @@ export class SupabaseStore {
       this.client.from('invoice_batches').select('*, invoice_batch_items(property_id)').order('created_at', { ascending: false }),
       this.client.from('app_settings').select('*'),
       this.client.from('audit_log').select('id,occurred_at,table_name,record_id,action,sector,investor_id,summary,actor_name').order('occurred_at', { ascending: false }).limit(200),
+      this.client.from('attachments').select('*').order('created_at', { ascending: false }),
     ]);
-    const [profiles, investors, properties, journeySteps, documents, registryRequirements, debts, creditCases, creditDocuments, se091, billingSteps, invoiceRows, settingRows, auditLog] = results.map((result, index) => unwrap(result, `Leitura ${index + 1}`));
+    const [profiles, investors, properties, journeySteps, documents, registryRequirements, debts, creditCases, creditDocuments, se091, billingSteps, invoiceRows, settingRows, auditLog, attachments] = results.map((result, index) => unwrap(result, `Leitura ${index + 1}`));
     const settings = Object.fromEntries(settingRows.map(item => [item.key, item.value]));
     const invoiceBatches = invoiceRows.map(item => ({ ...item, property_ids: (item.invoice_batch_items ?? []).map(link => link.property_id) }));
-    return { profiles, investors, properties, journeySteps, documents, registryRequirements, debts, creditCases, creditDocuments, se091, billingSteps, invoiceBatches, settings, auditLog };
+    return { profiles, investors, properties, journeySteps, documents, registryRequirements, debts, creditCases, creditDocuments, se091, billingSteps, invoiceBatches, settings, auditLog, attachments };
   }
 
   async createAccess(input) {
@@ -121,6 +124,54 @@ export class SupabaseStore {
     const body = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(body.error || 'Não foi possível concluir a operação.');
     return body;
+  }
+
+  async callFunction(name, input, fallbackMessage) {
+    const { data: { session } } = await this.client.auth.getSession();
+    if (!session) throw new Error('Sessão expirada. Entre novamente.');
+    const response = await fetch(`${this.config.supabaseUrl}/functions/v1/${name}`, {
+      method: 'POST',
+      headers: {
+        apikey: this.config.supabasePublishableKey,
+        Authorization: `Bearer ${session.access_token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(input),
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(body.error || fallbackMessage);
+    return body;
+  }
+
+  // Envia o arquivo para a pasta privada da pessoa e registra o anexo. A leitura por IA
+  // é pedida em seguida (readAttachment) e não bloqueia o envio.
+  async uploadAttachment({ investorId, propertyId = null, kind, file }) {
+    const ext = file.type === 'application/pdf' ? 'pdf' : file.type === 'image/png' ? 'png' : 'jpg';
+    const path = `people/${investorId}/${crypto.randomUUID()}.${ext}`;
+    const upload = await this.client.storage.from(BUCKET).upload(path, file, { contentType: file.type, upsert: false });
+    if (upload.error) throw new Error('Não foi possível enviar o arquivo. Confira o tipo (PDF, JPG ou PNG) e o tamanho (até 10 MB).');
+    const { data, error } = await this.client.from('attachments').insert({
+      investor_id: investorId, property_id: propertyId || null, kind,
+      file_name: file.name.slice(0, 200), mime_type: file.type, size_bytes: file.size, storage_path: path,
+    }).select().single();
+    if (error) throw new Error(friendlyDbError(error));
+    return data;
+  }
+
+  async readAttachment(attachmentId) {
+    return this.callFunction('document-read', { attachment_id: attachmentId }, 'Não foi possível ler o documento agora.');
+  }
+
+  async attachmentUrl(attachment) {
+    const { data, error } = await this.client.storage.from(BUCKET).createSignedUrl(attachment.storage_path, 120);
+    if (error) throw new Error('Arquivo indisponível para o seu acesso.');
+    return data.signedUrl;
+  }
+
+  async reviewAttachments(attachmentIds, status) {
+    if (!attachmentIds.length) return;
+    const { error } = await this.client.from('attachments').update({ ai_status: status }).in('id', attachmentIds);
+    if (error) throw new Error(friendlyDbError(error));
   }
 
   async createInvestor(input) {

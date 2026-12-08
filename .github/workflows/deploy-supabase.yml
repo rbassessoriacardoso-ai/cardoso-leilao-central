@@ -6,7 +6,7 @@
 #   SUPABASE_DB_PASSWORD   senha do banco definida ao criar o projeto
 #   SUPABASE_PROJECT_REF   identificador do projeto (o trecho antes de .supabase.co)
 #
-# Os segredos das funções (CPF_PEPPER, BOOTSTRAP_TOKEN, ALLOWED_ORIGINS) são
+# Os segredos das funções (CPF_PEPPER, BOOTSTRAP_TOKEN, ALLOWED_ORIGINS, ANTHROPIC_API_KEY) são
 # cadastrados direto no painel do Supabase e nunca passam por aqui.
 
 name: Implantar no Supabase
@@ -69,6 +69,7 @@ jobs:
           supabase functions deploy cpf-login --use-api --yes
           supabase functions deploy admin-create-user --use-api --yes
           supabase functions deploy admin-manage-user --use-api --yes
+          supabase functions deploy document-read --use-api --yes
 
       - name: Publicar bootstrap-owner (temporário)
         if: ${{ inputs.incluir_bootstrap }}

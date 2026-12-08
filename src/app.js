@@ -1,8 +1,12 @@
 import { APP_CONFIG } from './config.js';
 import { DemoStore, DEMO_ACCOUNTS } from './demo-store.js';
 import {
+  AI_FIELDS,
+  ATTACHMENT_KINDS,
   BILLING_STEPS,
+  CLIENT_REQUIRED_KINDS,
   CREDIT_FIELDS,
+  pendingSuggestions,
   CRM_STAGES,
   LEAD_INTERESTS,
   LEAD_ORIGINS,
@@ -583,8 +587,12 @@ function personForm(person) {
       <div><label>Interesse</label><select name="interest" ${dis}>${optionList(LEAD_INTERESTS, person.interest)}</select></div>
       <div><label>Finalidade</label><select name="purpose" ${dis}>${optionList(LEAD_PURPOSES, person.purpose)}</select></div>
       <div><label>Origem</label><select name="origin" ${dis}>${optionList(LEAD_ORIGINS, person.origin)}</select></div>
+      <div><label>Data de nascimento</label><input type="date" name="birth_date" value="${escapeHtml(person.birth_date ?? '')}" ${dis}></div>
+      ${field('RG', 'rg_number', 'maxlength="30"')}
+      ${field('Endereço', 'address', 'maxlength="200" placeholder="Rua, número, complemento, bairro"')}
       ${field('Cidade', 'city', 'maxlength="80"')}
       ${field('UF', 'state', 'maxlength="2" placeholder="RJ"')}
+      <div><label>CEP</label><input name="cep" value="${escapeHtml(String(person.cep ?? '').replace(/^(\d{5})(\d{3})$/, '$1-$2'))}" inputmode="numeric" maxlength="9" ${dis}></div>
       <div><label>Último contato</label><input type="date" name="last_contact_at" value="${escapeHtml(person.last_contact_at ?? '')}" ${dis}></div>
       <div><label>Próximo contato</label><input type="date" name="next_contact_at" value="${escapeHtml(person.next_contact_at ?? '')}" ${dis}></div>
       ${field('Código interno', 'external_ref', 'maxlength="40"')}
@@ -597,7 +605,7 @@ function personForm(person) {
 function propertyForm(person) {
   if (profile.app_role !== ROLE.ADMIN) return '';
   if (!person.cpf) return '<div class="card empty">Informe o CPF do cliente em Dados pessoais para vincular um imóvel.</div>';
-  return `<details class="card" ${state.properties.some(item => item.investor_id === person.id) ? '' : 'open'}><summary><b>＋ Vincular imóvel (proposta)</b> <small class="muted">anexos de proposta, boleto e RGI chegam na próxima fase</small></summary>
+  return `<details class="card" ${state.properties.some(item => item.investor_id === person.id) ? '' : 'open'}><summary><b>＋ Vincular imóvel (proposta)</b> <small class="muted">depois anexe proposta e boleto em Documentos do cliente</small></summary>
     <form data-form="add-property"><input type="hidden" name="investor_id" value="${person.id}">
       <div class="field-grid">
         <div><label>Identificação</label><input name="name" required minlength="3" maxlength="200" placeholder="Ex.: Apto 304 · Ed. Guanabara"></div>
@@ -644,11 +652,185 @@ function renderInvestorFile() {
     </div>
     <div class="file-grid">
       <div>${personForm(person)}</div>
-      <div>${creditBox}
+      <div>${aiReviewPanel(person)}${creditBox}${attachmentsPanel(person)}
         ${negotiated ? `<h3 class="section-title">Imóveis (${owned.length})</h3>${propertyForm(person)}${properties || '<div class="card empty">Nenhum imóvel vinculado ainda.</div>'}` : '<div class="card empty">O imóvel é vinculado depois que o lead for marcado como negociado.</div>'}
         <section class="card"><h3>Histórico</h3>${history ? `<ul class="history">${history}</ul>` : '<p class="muted">Sem registros visíveis.</p>'}</section>
       </div>
     </div>`;
+}
+
+// ---------- Anexos e leitura por IA (fase 3) ----------
+const attachmentsOf = investorId => (state.attachments ?? []).filter(item => item.investor_id === investorId);
+const fileBadge = item => item.mime_type === 'application/pdf' ? 'PDF' : item.mime_type === 'image/png' ? 'PNG' : 'JPG';
+const formatDateTime = value => value ? new Date(value).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: TIME_ZONE }).replace(',', ' às') : '';
+const AI_STATUS_TAG = Object.freeze({
+  pendente: ['tag-wait', 'Aguardando leitura'],
+  lendo: ['tag-wait', 'Lendo…'],
+  lido: ['tag-info', 'Lido pela IA · conferir'],
+  conferido: ['tag-ok', 'Conferido'],
+  descartado: ['tag-muted', 'Leitura descartada'],
+  erro: ['tag-bad', 'Não foi possível ler'],
+  indisponivel: ['tag-muted', 'Leitura automática desligada'],
+});
+
+function uploadInput({ investorId, kind = '', kindSelect = '', propertySelect = '', label, compact = false }) {
+  const attrs = `data-action="upload-file" data-investor-id="${investorId}" data-kind="${kind}" data-kind-select="${kindSelect}" data-property-select="${propertySelect}"`;
+  if (compact) return `<label class="file-button${label === 'Trocar' ? ' alt' : ''}">${escapeHtml(label)}<input type="file" accept="application/pdf,image/jpeg,image/png" ${attrs}></label>`;
+  return `<label class="dropzone" data-dropzone><input type="file" multiple accept="application/pdf,image/jpeg,image/png" ${attrs}>
+      <b>Arraste os arquivos aqui ou clique para escolher</b><small>PDF, JPG ou PNG · até 10 MB cada</small></label>`;
+}
+
+function attachmentRow(item) {
+  const [tagClass, tagText] = ATTACHMENT_KINDS[item.kind]?.personal ? (AI_STATUS_TAG[item.ai_status] ?? ['tag-muted', item.ai_status]) : ['tag-muted', 'Guardado'];
+  const property = item.property_id ? state.properties.find(entry => entry.id === item.property_id) : null;
+  const who = item.uploaded_by_client ? 'Enviado pelo cliente' : `Enviado por ${item.uploaded_by_name || 'equipe'}`;
+  const retry = ['erro', 'pendente', 'indisponivel'].includes(item.ai_status) && canEditPeople() && ATTACHMENT_KINDS[item.kind]?.personal
+    ? `<button type="button" class="alt small" data-action="read-attachment" data-attachment-id="${item.id}">Ler de novo</button>` : '';
+  return `<div class="file-row">
+      <span class="file-icon">${fileBadge(item)}</span>
+      <div class="file-info"><b>${escapeHtml(ATTACHMENT_KINDS[item.kind]?.label ?? item.kind)}</b><small>${escapeHtml(item.file_name)}${property ? ` · ${escapeHtml(property.name)}` : ''}</small><small class="muted">${escapeHtml(who)} · ${escapeHtml(formatDateTime(item.created_at))}</small></div>
+      <span class="tag ${tagClass}">${escapeHtml(tagText)}</span>${retry}
+      <button type="button" class="alt small" data-action="open-attachment" data-attachment-id="${item.id}">Ver</button>
+    </div>`;
+}
+
+function attachmentsPanel(person) {
+  const items = attachmentsOf(person.id);
+  const canUpload = canEditPeople();
+  const owned = state.properties.filter(item => item.investor_id === person.id);
+  const kinds = Object.entries(ATTACHMENT_KINDS).filter(([, info]) => info.personal || owned.length);
+  const uploader = canUpload ? `<div class="upload-controls">
+      <div><label for="att-kind-${person.id}">Tipo de documento</label><select id="att-kind-${person.id}">${kinds.map(([value, info]) => `<option value="${value}">${escapeHtml(info.label)}</option>`).join('')}</select></div>
+      ${owned.length ? `<div><label for="att-prop-${person.id}">Imóvel (proposta, boleto, RGI, IPTU)</label><select id="att-prop-${person.id}"><option value="">Nenhum (documento pessoal)</option>${owned.map(item => `<option value="${item.id}">${escapeHtml(item.name)}</option>`).join('')}</select></div>` : ''}
+    </div>${uploadInput({ investorId: person.id, kindSelect: `att-kind-${person.id}`, propertySelect: owned.length ? `att-prop-${person.id}` : '' })}` : '';
+  return `<section class="card"><div class="row between"><h3>Documentos do cliente</h3><span class="pill info">✦ Leitura por IA</span></div>
+      <p class="muted">Arquivos enviados pelo cliente ou pela equipe, guardados com acesso restrito. A IA lê os documentos pessoais e sugere os dados; nada entra na ficha sem conferência.</p>
+      ${uploader}
+      ${items.length ? `<div class="file-list">${items.map(attachmentRow).join('')}</div>` : '<p class="muted">Nenhum documento anexado ainda.</p>'}
+    </section>`;
+}
+
+function suggestionValue(row) {
+  if (row.key === 'cpf') return formatCpf(row.value);
+  if (row.key === 'birth_date') return formatDate(row.value);
+  if (row.key === 'cep') return String(row.value).replace(/^(\d{5})(\d{3})$/, '$1-$2');
+  if (row.key === 'income') return money(Number(row.value));
+  return row.value;
+}
+
+function currentValue(row) {
+  if (row.current == null || row.current === '') return '—';
+  return suggestionValue({ ...row, value: row.current });
+}
+
+function aiReviewPanel(person) {
+  if (!canEditPeople()) return '';
+  const credit = creditOf(person.id);
+  const { rows, warnings, attachmentIds } = pendingSuggestions(attachmentsOf(person.id), person, credit);
+  if (!attachmentIds.length) return '';
+  const body = rows.length ? `<table class="ai-table"><thead><tr><th></th><th>Campo</th><th>Na ficha hoje</th><th>Lido pela IA</th><th>Fonte</th></tr></thead><tbody>${rows.map(row => {
+      const blocked = row.target === 'credit' && !credit;
+      const checked = !blocked && (row.current == null || row.current === '');
+      return `<tr><td><input type="checkbox" name="apply" value="${row.key}" ${checked ? 'checked' : ''} ${blocked ? 'disabled' : ''} aria-label="Aplicar ${escapeHtml(row.label)}"></td>
+        <td>${escapeHtml(row.label)}${blocked ? '<br><small class="muted">abra a análise de crédito para gravar</small>' : ''}</td>
+        <td class="muted">${escapeHtml(currentValue(row))}</td>
+        <td><input class="ai-value" name="value_${row.key}" value="${escapeHtml(row.key === 'cpf' ? formatCpf(row.value) : row.key === 'cep' ? suggestionValue(row) : row.value)}" ${row.key === 'birth_date' ? 'type="date"' : ''}></td>
+        <td class="muted">${escapeHtml(row.source_type || ATTACHMENT_KINDS[row.source_kind]?.label || '')}</td></tr>`;
+    }).join('')}</tbody></table>` : '<p class="muted">Os dados lidos já batem com a ficha. Nada a aplicar.</p>';
+  return `<form class="card ai-review" data-form="apply-ai" data-investor-id="${person.id}" data-attachment-ids="${attachmentIds.join(',')}">
+      <div class="row between"><h3>Dados lidos pela IA</h3><span class="tag tag-wait">Aguardando conferência</span></div>
+      <p class="muted">Nada é gravado na ficha antes de alguém da equipe conferir. Desmarque o que estiver errado ou corrija o valor.</p>
+      ${warnings.length ? `<ul class="ai-warnings">${warnings.map(text => `<li>${escapeHtml(text)}</li>`).join('')}</ul>` : ''}
+      ${body}
+      <div class="actions">${rows.length ? '<button type="submit">Aplicar dados marcados na ficha</button>' : ''}<button type="button" class="alt" data-action="discard-ai" data-attachment-ids="${attachmentIds.join(',')}">${rows.length ? 'Descartar' : 'Marcar como conferido'}</button></div>
+    </form>`;
+}
+
+function clientDocumentsCard() {
+  const investorId = profile.investor_id;
+  if (!investorId) return '';
+  const mine = attachmentsOf(investorId);
+  const sent = CLIENT_REQUIRED_KINDS.filter(kind => mine.some(item => item.kind === kind)).length;
+  const rows = CLIENT_REQUIRED_KINDS.map(kind => {
+    const latest = mine.find(item => item.kind === kind);
+    const info = ATTACHMENT_KINDS[kind];
+    return `<div class="client-doc"><div><b>${escapeHtml(info.label)}</b><small>${escapeHtml(latest ? latest.file_name : info.hint)}</small></div>
+      <span class="tag ${latest ? 'tag-ok' : 'tag-wait'}">${latest ? 'Recebido' : 'Pendente'}</span>
+      ${uploadInput({ investorId, kind, label: latest ? 'Trocar' : 'Enviar', compact: true })}</div>`;
+  }).join('');
+  return `<section class="card client-docs"><div class="row between"><h3>Enviar documentos</h3><span class="tag tag-muted">${sent} de ${CLIENT_REQUIRED_KINDS.length} enviados</span></div>
+      <p class="muted">Envie uma foto ou PDF de cada documento. A equipe da Cardoso confere tudo e avisa se faltar algo.</p>
+      ${rows}
+      <p class="muted small-print">🔒 Seus documentos ficam guardados com acesso restrito e são usados só no seu processo de compra.</p>
+    </section>`;
+}
+
+function propertyAttachments(property, kinds, title) {
+  const items = (state.attachments ?? []).filter(item => item.property_id === property.id && kinds.includes(item.kind));
+  return `<section class="card"><h3>${escapeHtml(title)}</h3>${items.length ? `<div class="file-list">${items.map(attachmentRow).join('')}</div>` : '<p class="muted">Nenhum arquivo anexado a este imóvel ainda. O Administrador anexa na ficha do cliente.</p>'}</section>`;
+}
+
+async function uploadFiles(input, files) {
+  const investorId = input.dataset.investorId;
+  const kind = input.dataset.kind || $(input.dataset.kindSelect)?.value;
+  const propertyId = input.dataset.propertySelect ? $(input.dataset.propertySelect)?.value || null : null;
+  if (!kind || !files.length) return;
+  if (['proposta', 'boleto', 'rgi', 'iptu'].includes(kind) && !propertyId) {
+    toast('Escolha o imóvel para proposta, boleto, RGI ou IPTU.', true);
+    return;
+  }
+  const uploaded = [];
+  await run(async () => {
+    for (const file of files) {
+      if (!['application/pdf', 'image/jpeg', 'image/png'].includes(file.type)) throw new Error(`${file.name}: envie PDF, JPG ou PNG.`);
+      if (file.size > 10 * 1024 * 1024) throw new Error(`${file.name}: o arquivo passa de 10 MB.`);
+      uploaded.push(await store.uploadAttachment({ investorId, propertyId, kind, file }));
+    }
+  }, files.length > 1 ? `${files.length} arquivos enviados.` : 'Arquivo enviado.');
+  const toRead = uploaded.filter(item => ATTACHMENT_KINDS[item.kind]?.personal);
+  if (!toRead.length) return;
+  for (const item of toRead) {
+    const local = state.attachments.find(entry => entry.id === item.id);
+    if (local) local.ai_status = 'lendo';
+  }
+  render();
+  const results = await Promise.all(toRead.map(item => store.readAttachment(item.id).catch(() => ({ status: 'erro' }))));
+  state = await store.loadState(profile);
+  normalizeSelections();
+  render();
+  if (profile.app_role !== ROLE.INVESTOR) {
+    if (results.some(item => item.status === 'lido')) toast('A IA leu o documento. Confira os dados sugeridos na ficha.');
+    else if (results.some(item => item.status === 'indisponivel')) toast('Arquivo guardado. A leitura automática ainda não está ligada neste ambiente.');
+    else if (results.some(item => item.status === 'erro')) toast('Arquivo guardado, mas a IA não conseguiu ler. Preencha à mão ou tente de novo.', true);
+  }
+}
+
+function applyPayload(form) {
+  const data = new FormData(form);
+  const chosen = new Set(data.getAll('apply'));
+  const investor = {};
+  const credit = {};
+  for (const field of AI_FIELDS) {
+    if (!chosen.has(field.key)) continue;
+    let value = String(data.get(`value_${field.key}`) ?? '').trim();
+    if (!value) continue;
+    if (field.key === 'cpf') {
+      value = normalizeCpf(value);
+      if (!isValidCpf(value)) throw new Error('O CPF lido não é válido. Corrija o valor ou desmarque.');
+    }
+    if (field.key === 'cep') {
+      value = normalizeCpf(value);
+      if (value.length !== 8) throw new Error('CEP precisa ter 8 dígitos.');
+    }
+    if (field.key === 'state') value = value.toUpperCase().slice(0, 2);
+    if (field.key === 'income') {
+      const number = value.includes(',') ? Number(value.replace(/\./g, '').replace(',', '.')) : Number(value);
+      if (!Number.isFinite(number) || number <= 0) throw new Error('Renda inválida. Use só números, por exemplo 4850,00.');
+      value = number;
+    }
+    (field.target === 'credit' ? credit : investor)[field.key] = value;
+  }
+  return { investor, credit };
 }
 
 function renderAccesses() {
@@ -682,17 +864,19 @@ function propertySelector() {
 
 function renderPropertyWorkspace() {
   const property = state.properties.find(item => item.id === selectedPropertyId) ?? state.properties[0];
+  if (!property && profile.app_role === ROLE.INVESTOR) return `${clientDocumentsCard()}<div class="card empty">Seu imóvel aparece aqui assim que a proposta for registrada.</div>`;
   if (!property) {
     return profile.app_role === ROLE.ADMIN
       ? '<div class="card empty">Nenhum imóvel cadastrado. O imóvel é vinculado na ficha do cliente, em Investidores.</div>'
       : '<div class="card empty">Nenhum imóvel disponível.</div>';
   }
   if (profile.app_role === ROLE.INVESTOR) {
-    return `${investorPropertyTabs()}${renderInvestorTimeline(property)}${renderDocuments(property)}${renderRequirements(property)}${renderDebts(property)}`;
+    return `${investorPropertyTabs()}${renderInvestorTimeline(property)}${clientDocumentsCard()}${renderDocuments(property)}${renderRequirements(property)}${renderDebts(property)}`;
   }
   let details = `${propertySelector()}${renderPropertySummary(property)}`;
   if (page !== 'Débitos') details += renderJourney(property) + renderDocuments(property) + renderRequirements(property);
-  if (page !== 'Documentação' && page !== 'Imóveis') details += renderDebts(property);
+  if (page !== 'Documentação' && page !== 'Imóveis') details += propertyAttachments(property, ['proposta', 'boleto'], 'Proposta e boleto') + renderDebts(property);
+  else details += propertyAttachments(property, ['proposta', 'boleto', 'rgi', 'iptu'], 'Arquivos do imóvel');
   return details;
 }
 
@@ -845,7 +1029,28 @@ document.addEventListener('click', async event => {
   const target = event.target.closest('[data-action]');
   if (!target) return;
   const action = target.dataset.action;
-  if (action === 'fill-demo-login') {
+  if (action === 'open-attachment') {
+    const item = state.attachments.find(entry => entry.id === target.dataset.attachmentId);
+    if (!item) return;
+    const viewer = window.open('', '_blank');
+    try {
+      const url = await store.attachmentUrl(item);
+      if (viewer) { viewer.opener = null; viewer.location.href = url; } else window.location.assign(url);
+    } catch (error) {
+      viewer?.close();
+      toast(error.message, true);
+    }
+  } else if (action === 'read-attachment') {
+    const item = state.attachments.find(entry => entry.id === target.dataset.attachmentId);
+    if (item) item.ai_status = 'lendo';
+    render();
+    await run(async () => {
+      const result = await store.readAttachment(target.dataset.attachmentId);
+      if (result?.status === 'indisponivel') toast('A leitura automática ainda não está ligada neste ambiente.');
+    });
+  } else if (action === 'discard-ai') {
+    await run(() => store.reviewAttachments(target.dataset.attachmentIds.split(',').filter(Boolean), 'descartado'), 'Leitura descartada. A ficha não mudou.');
+  } else if (action === 'fill-demo-login') {
     $('login-cpf').value = target.dataset.cpf;
     $('login-password').value = 'Demo@123';
     $('login-cpf').focus();
@@ -895,7 +1100,11 @@ document.addEventListener('change', async event => {
   const target = event.target.closest('[data-action]');
   if (!target) return;
   const action = target.dataset.action;
-  if (action === 'person-status') {
+  if (action === 'upload-file') {
+    const files = [...(target.files ?? [])];
+    target.value = '';
+    await uploadFiles(target, files);
+  } else if (action === 'person-status') {
     const toInvestor = target.value === 'investidor';
     await run(() => store.updateInvestor(target.dataset.investorId, { crm_stage: toInvestor ? NEGOTIATED : 'Em negociação' }),
       toInvestor ? 'Status alterado para Investidor. Saiu do CRM e entrou em Investidores.' : 'Status alterado para Lead. Voltou para o CRM em "Em negociação".');
@@ -938,6 +1147,21 @@ document.addEventListener('change', async event => {
   }
 });
 
+document.addEventListener('dragover', event => {
+  const zone = event.target.closest?.('[data-dropzone]');
+  if (!zone) return;
+  event.preventDefault();
+  zone.classList.add('dragging');
+});
+document.addEventListener('dragleave', event => event.target.closest?.('[data-dropzone]')?.classList.remove('dragging'));
+document.addEventListener('drop', async event => {
+  const zone = event.target.closest?.('[data-dropzone]');
+  if (!zone) return;
+  event.preventDefault();
+  zone.classList.remove('dragging');
+  await uploadFiles(zone.querySelector('input[type=file]'), [...(event.dataTransfer?.files ?? [])]);
+});
+
 document.addEventListener('input', event => {
   if (event.target.dataset?.action !== 'investor-search') return;
   const term = event.target.value.trim().toLowerCase();
@@ -959,6 +1183,11 @@ function personPayload(data) {
   return {
     display_name: text('display_name'), cpf: cpf || null, mobile: text('mobile'), phone: text('phone'), email: text('email'),
     interest: text('interest'), purpose: text('purpose'), origin: text('origin'),
+    ...(data.has('birth_date') ? (() => {
+      const cep = normalizeCpf(data.get('cep'));
+      if (cep && cep.length !== 8) throw new Error('CEP precisa ter 8 dígitos.');
+      return { birth_date: text('birth_date'), rg_number: text('rg_number'), address: text('address'), cep: cep || null };
+    })() : {}),
     ...(data.has('city') ? { city: text('city'), state: text('state')?.toUpperCase() ?? null, notes: text('notes'), external_ref: text('external_ref'), last_contact_at: text('last_contact_at'), next_contact_at: text('next_contact_at') } : {}),
   };
 }
@@ -989,6 +1218,14 @@ document.addEventListener('submit', async event => {
       const lead = await store.createInvestor(personPayload(data));
       selectedInvestorId = lead.id;
     }, 'Lead cadastrado no CRM.');
+  } else if (kind === 'apply-ai') {
+    await run(async () => {
+      const { investor, credit } = applyPayload(form);
+      if (!Object.keys(investor).length && !Object.keys(credit).length) throw new Error('Marque pelo menos um dado para aplicar.');
+      if (Object.keys(investor).length) await store.updateInvestor(form.dataset.investorId, investor);
+      if (Object.keys(credit).length) await store.updateCreditCase(form.dataset.investorId, credit);
+      await store.reviewAttachments(form.dataset.attachmentIds.split(',').filter(Boolean), 'conferido');
+    }, 'Dados aplicados na ficha.');
   } else if (kind === 'investor-data') {
     await run(() => store.updateInvestor(form.dataset.investorId, personPayload(data)), 'Dados salvos.');
   } else if (kind === 'add-property') {
