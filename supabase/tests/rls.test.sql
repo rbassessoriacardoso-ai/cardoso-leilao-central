@@ -1,5 +1,5 @@
 begin;
-select plan(11);
+select plan(14);
 
 insert into auth.users (id, email, raw_user_meta_data) values
   ('00000000-0000-4000-8000-000000000001', 'admin@test.invalid', '{}'),
@@ -8,9 +8,10 @@ insert into auth.users (id, email, raw_user_meta_data) values
   ('00000000-0000-4000-8000-000000000004', 'peterson@test.invalid', '{}'),
   ('00000000-0000-4000-8000-000000000005', 'investor@test.invalid', '{}');
 
-insert into public.investors (id, display_name, external_ref) values
-  ('10000000-0000-4000-8000-000000000001', 'Investidor Teste A', 'TEST-A'),
-  ('10000000-0000-4000-8000-000000000002', 'Investidor Teste B', 'TEST-B');
+insert into public.investors (id, display_name, external_ref, crm_stage, cpf) values
+  ('10000000-0000-4000-8000-000000000001', 'Investidor Teste A', 'TEST-A', 'Negociado', '11122233396'),
+  ('10000000-0000-4000-8000-000000000002', 'Investidor Teste B', 'TEST-B', 'Negociado', '22233344405'),
+  ('10000000-0000-4000-8000-000000000003', 'Lead Teste C', null, 'Novo', null);
 
 insert into public.profiles (user_id, display_name, access_level, app_role, investor_id) values
   ('00000000-0000-4000-8000-000000000001', 'Admin Teste', 'admin', 'administrador', null),
@@ -37,6 +38,7 @@ select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-0000000
 select is((select count(*) from public.properties), 2::bigint, 'Peterson enxerga imóveis operacionais');
 select is((select count(*) from public.debts), 4::bigint, 'Peterson enxerga débitos');
 select is((select count(*) from public.credit_cases), 0::bigint, 'Peterson não enxerga dossiês de crédito');
+select is((select count(*) from public.investors), 2::bigint, 'Peterson não enxerga leads do CRM');
 reset role;
 
 set local role authenticated;
@@ -44,12 +46,18 @@ select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-0000000
 select is((select count(*) from public.credit_cases), 2::bigint, 'Crédito enxerga dossiês de crédito');
 select is((select count(*) from public.debts), 0::bigint, 'Crédito não enxerga débitos');
 select is((select count(*) from public.documents), 3::bigint, 'Crédito lê somente os documentos necessários ao SE 091');
+select is((select count(*) from public.investors), 3::bigint, 'Crédito enxerga leads para análise antes da compra');
 reset role;
 
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
 select is((select count(*) from public.billing_steps), 12::bigint, 'Administrador enxerga faturamento completo');
 reset role;
+
+select throws_ok(
+  $$insert into public.properties (investor_id, name, purchase_mode, sale_value) values ('10000000-0000-4000-8000-000000000003', 'Imóvel do lead', 'À vista', 90000)$$,
+  'P0001', 'Marque o cliente como negociado antes de vincular um imóvel.', 'imóvel não pode ser vinculado a um lead'
+);
 
 select * from finish();
 rollback;

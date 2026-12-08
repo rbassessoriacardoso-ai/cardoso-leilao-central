@@ -292,3 +292,48 @@ body.in-app .brand-header, body.in-app footer { display: none; }
   .hero { padding: 24px; } .hero h1 { font-size: 34px; }
   .panel-cols { grid-template-columns: 1fr; } .panel-cols .panel-col + .panel-col { border-left: 0; border-top: 1px solid #EFE8DA; }
 }
+
+/* ===== CRM, investidores e ficha (Fase 2) ===== */
+.page-intro { margin: -4px 0 14px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+button.link { background: none; border: 0; padding: 0; color: #9a6a0c; font-weight: 700; text-decoration: underline; }
+.lead-form summary, details.card summary { cursor: pointer; list-style: none; }
+details.card summary::-webkit-details-marker { display: none; }
+details.card[open] summary { margin-bottom: 10px; }
+.crm-kanban { grid-template-columns: repeat(5, minmax(220px, 1fr)); }
+.crm-done { background: #E5EDE6; }
+.crm-done > header { border-bottom-color: var(--success); }
+.lead-card h4 { margin: 0 0 4px; }
+.lead-card .tags { display: flex; flex-wrap: wrap; gap: 5px; margin: 8px 0; }
+.lead-stage { width: 100%; margin: 4px 0 8px; font-size: 13px; padding: 6px 8px; }
+.late { color: #a12424; }
+.tag { display: inline-block; font-size: 11.5px; font-weight: 600; padding: 3px 9px; border-radius: 20px; background: #EFE8DA; color: #0B1A38; }
+.tag-mode { background: #E8EDF8; color: #1B3578; }
+.tag-purpose { background: #FCEFD0; color: #7a5208; }
+.tag-ok { background: #ddf3ea; color: #056048; }
+.tag-bad { background: #FBE3E3; color: #8E1E1E; }
+.tag-wait { background: #FCEFD0; color: #7a5208; }
+tr[hidden] { display: none; }
+.file-head { align-items: flex-end; margin-bottom: 14px; }
+.file-name { font-family: 'Instrument Serif', Georgia, serif; font-weight: 400; font-size: 34px; margin: 6px 0 2px; color: #06112B; }
+.file-grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 16px; align-items: start; }
+.file-grid .section-title { margin-top: 6px; }
+.property-row h3 { margin: 6px 0 2px; }
+.lanes { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin: 12px 0 10px; }
+.lane { background: #FBF8F2; border-radius: 10px; padding: 9px 10px; font-size: 12.5px; }
+.lane b { display: block; font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: #8a8170; margin-bottom: 3px; }
+.history { list-style: none; margin: 0; padding: 0; }
+.history li { padding: 8px 0; border-bottom: 1px solid #F3EDE1; font-size: 13.5px; }
+@media (max-width: 1100px) { .file-grid { grid-template-columns: 1fr; } }
+@media (max-width: 650px) { .crm-kanban { grid-template-columns: repeat(5, 82%); } }
+.crm-kanban { grid-template-columns: repeat(4, minmax(205px, 1fr)) minmax(160px, .7fr); }
+.lead-card .kanban-actions button { padding: 6px 9px; font-size: 12.5px; }
+.file-grid .field-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 650px) { .file-grid .field-grid { grid-template-columns: 1fr; } }
+#investor-search { width: 100%; }
+.filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 12px; }
+.filter-bar > span { font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #8a8170; margin-right: 4px; }
+main button.filter-chip { border-radius: 30px; padding: 7px 13px; font-size: 13px; background: #fff; color: #0B1A38; border: 1px solid #D9CFBC; }
+main button.filter-chip b { margin-left: 4px; color: #9a6a0c; }
+main button.filter-chip.active { background: #0B1D45; color: #F4CF72; border-color: #0B1D45; }
+main button.filter-chip.active b { color: #fff; }

@@ -3,6 +3,7 @@ import {
   FINAL_DOCUMENTS,
   FLOWS,
   INITIAL_DOCUMENTS,
+  NEGOTIATED,
   ROLE,
   ROLE_LABEL,
   SECTOR,
@@ -31,6 +32,14 @@ function newCreditCase(investorId, overrides = {}) {
     married: false, job: 'CLT', spouse_job: 'CLT', ir: false, spouse_ir: false,
     status: 'Coleta', approved_limit: 0, validity: '',
     ...overrides,
+  };
+}
+
+function lead(leadId, name, overrides = {}) {
+  return {
+    id: leadId, display_name: name, external_ref: null, active: true, crm_stage: 'Novo', cpf: null, mobile: null, phone: null,
+    email: null, interest: null, purpose: null, origin: null, city: null, state: null, notes: null,
+    last_contact_at: null, next_contact_at: null, lost_reason: null, converted_at: null, created_at: iso(), ...overrides,
   };
 }
 
@@ -71,10 +80,13 @@ function seed() {
   })));
 
   return {
-    version: 3,
+    version: 4,
     investors: [
-      { id: 'inv-alfa', display_name: 'Investidor Alfa', external_ref: 'DEMO-01', active: true },
-      { id: 'inv-beta', display_name: 'Investidor Beta', external_ref: 'DEMO-02', active: true },
+      lead('inv-alfa', 'Investidor Alfa', { external_ref: 'DEMO-01', crm_stage: NEGOTIATED, cpf: '11144477735', mobile: '(21) 99999-0001', email: 'alfa@exemplo.invalid', interest: 'À vista', purpose: 'Investimento', origin: 'Indicação', converted_at: iso() }),
+      lead('inv-beta', 'Investidor Beta', { external_ref: 'DEMO-02', crm_stage: NEGOTIATED, cpf: '22255588846', mobile: '(21) 99999-0002', interest: 'Financiado', purpose: 'Moradia', origin: 'YouTube', converted_at: iso() }),
+      lead('lead-carla', 'Carla Fictícia', { mobile: '(21) 98888-0003', interest: 'Financiado', purpose: 'Moradia', origin: 'YouTube' }),
+      lead('lead-diego', 'Diego Fictício', { crm_stage: 'Em atendimento', interest: 'À vista', purpose: 'Investimento', origin: 'Instagram', last_contact_at: '2026-12-05' }),
+      lead('lead-elisa', 'Elisa Fictícia', { crm_stage: 'Pendente de retorno', interest: 'FGTS', purpose: 'Moradia', origin: 'Indicação', next_contact_at: '2026-12-09' }),
     ],
     properties,
     journeySteps,
@@ -103,7 +115,7 @@ export class DemoStore {
   #read() {
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
-      return saved?.version === 3 ? saved : seed();
+      return saved?.version === 4 ? saved : seed();
     } catch {
       return seed();
     }
@@ -177,6 +189,7 @@ export class DemoStore {
       state.billingSteps = [];
       state.invoiceBatches = [];
     } else if (profile?.app_role === ROLE.FLAVIA) {
+      state.investors = state.investors.filter(item => item.crm_stage === NEGOTIATED);
       state.debts = [];
       state.creditCases = [];
       state.creditDocuments = [];
@@ -184,6 +197,7 @@ export class DemoStore {
       state.billingSteps = [];
       state.invoiceBatches = [];
     } else if (profile?.app_role === ROLE.PETERSON) {
+      state.investors = state.investors.filter(item => item.crm_stage === NEGOTIATED);
       state.documents = [];
       state.registryRequirements = [];
       state.creditCases = [];
@@ -199,18 +213,54 @@ export class DemoStore {
     throw new Error('A criação de acessos só existe no modo Supabase real.');
   }
 
+  #assertUniqueCpf(cpf, ignoreId = null) {
+    if (cpf && this.state.investors.some(item => item.cpf === cpf && item.id !== ignoreId)) {
+      throw new Error('Já existe um cadastro com este CPF. Procure a pessoa no CRM ou em Investidores.');
+    }
+  }
+
   async createInvestor(input) {
-    const investor = { id: id('investor'), display_name: input.display_name.trim(), external_ref: input.external_ref.trim(), active: true };
+    this.#assertUniqueCpf(input.cpf);
+    const investor = lead(id('investor'), input.display_name.trim(), { ...input, display_name: input.display_name.trim() });
+    if (investor.crm_stage === NEGOTIATED) investor.converted_at = iso();
     this.state.investors.push(investor);
-    this.state.creditCases.push(newCreditCase(investor.id));
-    this.#audit('investors', investor.id, 'INSERT', SECTOR.CREDIT, investor.id, 'Investidor fictício cadastrado');
+    if (investor.crm_stage === NEGOTIATED) this.state.creditCases.push(newCreditCase(investor.id));
+    this.#audit('investors', investor.id, 'INSERT', SECTOR.CREDIT, investor.id, `${investor.display_name} · ${investor.crm_stage}`);
     this.#write();
     return investor;
   }
 
+  async updateInvestor(investorId, changes) {
+    const investor = this.state.investors.find(item => item.id === investorId);
+    if (!investor) throw new Error('Cadastro não encontrado.');
+    if ('cpf' in changes) this.#assertUniqueCpf(changes.cpf, investorId);
+    if (investor.crm_stage === NEGOTIATED && changes.crm_stage && changes.crm_stage !== NEGOTIATED
+      && this.state.properties.some(item => item.investor_id === investorId && item.active)) {
+      throw new Error('Este cliente já tem imóvel vinculado e não pode voltar para o CRM.');
+    }
+    const becameNegotiated = changes.crm_stage === NEGOTIATED && investor.crm_stage !== NEGOTIATED;
+    Object.assign(investor, changes);
+    if (becameNegotiated) {
+      investor.converted_at = investor.converted_at ?? iso();
+      if (!this.state.creditCases.some(item => item.investor_id === investorId)) this.state.creditCases.push(newCreditCase(investorId));
+    }
+    this.#audit('investors', investorId, 'UPDATE', SECTOR.CREDIT, investorId, `${investor.display_name} · ${investor.crm_stage}`);
+    this.#write();
+  }
+
+  async requestCredit(investorId) {
+    if (!this.state.creditCases.some(item => item.investor_id === investorId)) this.state.creditCases.push(newCreditCase(investorId));
+    this.#audit('credit_cases', investorId, 'INSERT', SECTOR.CREDIT, investorId, 'Análise de crédito solicitada');
+    this.#write();
+  }
+
   async createProperty(input) {
+    const buyer = this.state.investors.find(item => item.id === input.investor_id);
+    if (buyer?.crm_stage !== NEGOTIATED) throw new Error('Marque o cliente como negociado antes de vincular um imóvel.');
+    if (!buyer.cpf) throw new Error('Informe o CPF do cliente antes de vincular um imóvel.');
+    if (input.caixa_property_ref && this.state.properties.some(item => item.caixa_property_ref === input.caixa_property_ref)) throw new Error('Já existe um imóvel com este código CAIXA.');
     const property = {
-      id: id('property'), investor_id: input.investor_id, name: input.name.trim(), purchase_mode: input.purchase_mode,
+      ...input, id: id('property'), investor_id: input.investor_id, name: input.name.trim(), purchase_mode: input.purchase_mode,
       sale_value: Number(input.sale_value), commission_rate: Number(input.commission_rate || 5), active: true,
     };
     this.state.properties.push(property);
