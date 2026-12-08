@@ -65,7 +65,7 @@ export const NEGOTIATED = 'Negociado';
 export const LOST = 'Perdido';
 export const LEAD_INTERESTS = Object.freeze(['À vista', 'Financiado', 'FGTS', 'Ambos']);
 export const LEAD_PURPOSES = Object.freeze(['Moradia', 'Investimento']);
-export const LEAD_ORIGINS = Object.freeze(['YouTube', 'Instagram', 'Indicação', 'Site', 'WhatsApp', 'Outro']);
+export const LEAD_ORIGINS = Object.freeze(['YouTube', 'Instagram', 'Indicação', 'Outro']);
 
 export function isNegotiated(investor) {
   return investor?.crm_stage === NEGOTIATED;

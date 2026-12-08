@@ -331,3 +331,9 @@ tr[hidden] { display: none; }
 .file-grid .field-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 @media (max-width: 650px) { .file-grid .field-grid { grid-template-columns: 1fr; } }
 #investor-search { width: 100%; }
+.filter-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 12px; }
+.filter-bar > span { font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: #8a8170; margin-right: 4px; }
+main button.filter-chip { border-radius: 30px; padding: 7px 13px; font-size: 13px; background: #fff; color: #0B1A38; border: 1px solid #D9CFBC; }
+main button.filter-chip b { margin-left: 4px; color: #9a6a0c; }
+main button.filter-chip.active { background: #0B1D45; color: #F4CF72; border-color: #0B1D45; }
+main button.filter-chip.active b { color: #fff; }

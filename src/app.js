@@ -52,6 +52,7 @@ let state;
 let page = 'Início';
 let selectedPropertyId = null;
 let selectedInvestorId = null;
+let crmOrigin = 'Todos';
 let busy = false;
 
 function setHidden(element, hidden) {
@@ -504,8 +505,16 @@ function leadForm() {
     </form></details>`;
 }
 
+const originMatches = person => crmOrigin === 'Todos'
+  || (crmOrigin === 'Outros' ? !['YouTube', 'Instagram', 'Indicação'].includes(person.origin) : person.origin === crmOrigin);
+
 function renderCrm() {
-  const leads = state.investors.filter(item => !isNegotiated(item));
+  const allLeads = state.investors.filter(item => !isNegotiated(item));
+  const leads = allLeads.filter(originMatches);
+  const filters = ['Todos', 'YouTube', 'Instagram', 'Indicação', 'Outros'].map(origin => {
+    const count = origin === 'Todos' ? allLeads.length : allLeads.filter(person => (origin === 'Outros' ? !['YouTube', 'Instagram', 'Indicação'].includes(person.origin) : person.origin === origin)).length;
+    return `<button type="button" class="filter-chip ${origin === crmOrigin ? 'active' : ''}" data-action="crm-origin" data-origin="${escapeHtml(origin)}" aria-pressed="${origin === crmOrigin}">${escapeHtml(origin)} <b>${count}</b></button>`;
+  }).join('');
   const columns = CRM_STAGES.map(stage => {
     const items = leads.filter(item => item.crm_stage === stage);
     return `<section class="kanban-column crm-column"><header><span>${escapeHtml(stage)}</span><b>${items.length}</b></header>${items.map(leadCard).join('') || '<p class="kanban-empty">Ninguém nesta etapa.</p>'}</section>`;
@@ -514,6 +523,7 @@ function renderCrm() {
   const lost = leads.filter(item => item.crm_stage === LOST).length;
   return `<p class="muted page-intro">Todo contato entra aqui. Ao marcar como <b>Negociado</b>, a pessoa vai para Investidores com os mesmos dados, sem recadastro.</p>
     ${canEditPeople() ? leadForm() : ''}
+    <div class="filter-bar" role="group" aria-label="Filtrar por origem"><span>Origem</span>${filters}</div>
     <div class="kanban crm-kanban">${columns}
       <section class="kanban-column crm-column crm-done"><header><span>Negociados</span><b>${negotiated}</b></header><p class="kanban-empty">Clientes convertidos ficam em <button type="button" class="link" data-action="go" data-page="Investidores">Investidores</button>.</p>${lost ? `<p class="kanban-empty">${lost} ${lost === 1 ? 'contato perdido' : 'contatos perdidos'} (fora do funil).</p>` : ''}</section>
     </div>`;
@@ -841,6 +851,9 @@ document.addEventListener('click', async event => {
   } else if (action === 'select-property') {
     selectedPropertyId = target.dataset.propertyId;
     page = profile.app_role === ROLE.PETERSON ? 'Débitos' : profile.app_role === ROLE.INVESTOR ? 'Meus imóveis' : 'Imóveis';
+    render();
+  } else if (action === 'crm-origin') {
+    crmOrigin = target.dataset.origin;
     render();
   } else if (action === 'open-investor') {
     selectedInvestorId = target.dataset.investorId;
