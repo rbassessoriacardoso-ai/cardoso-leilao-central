@@ -8,9 +8,9 @@ export const ROLE = Object.freeze({
 
 export const ROLE_LABEL = Object.freeze({
   [ROLE.ADMIN]: 'Administrador',
-  [ROLE.CREDIT]: 'Crédito',
-  [ROLE.FLAVIA]: 'Flávia',
-  [ROLE.PETERSON]: 'Peterson',
+  [ROLE.CREDIT]: 'Analista de crédito',
+  [ROLE.FLAVIA]: 'Regularização documental',
+  [ROLE.PETERSON]: 'Débitos',
   [ROLE.INVESTOR]: 'Investidor',
 });
 
@@ -22,13 +22,43 @@ export const ACCESS_LEVEL = Object.freeze({
   [ROLE.INVESTOR]: 'investidor',
 });
 
-export const MENUS = Object.freeze({
-  [ROLE.ADMIN]: ['Painel', 'Acessos', 'Investidores', 'Imóveis', 'Aprovação de crédito', 'Contratação', 'SE 091', 'Débitos', 'Faturamento', 'Histórico', 'Configurações'],
-  [ROLE.CREDIT]: ['Painel', 'Aprovação de crédito', 'Contratação', 'SE 091', 'Histórico'],
-  [ROLE.FLAVIA]: ['Painel', 'Imóveis', 'Documentação', 'Histórico'],
-  [ROLE.PETERSON]: ['Painel', 'Débitos', 'Histórico'],
-  [ROLE.INVESTOR]: ['Meus imóveis'],
+// Menu lateral agrupado por área. Os valores internos dos perfis (flavia, peterson)
+// continuam os mesmos no banco; só os nomes exibidos passam a ser funções.
+const group = (section, items) => Object.freeze({ section, items: Object.freeze(items) });
+
+export const MENU_GROUPS = Object.freeze({
+  [ROLE.ADMIN]: Object.freeze([
+    group(null, ['Início']),
+    group('Comercial', ['Investidores', 'Imóveis']),
+    group('Crédito e contratação', ['Aprovação de crédito', 'Contratação', 'SE 091']),
+    group('Regularização documental', ['Documentação']),
+    group('Débitos', ['Débitos']),
+    group('Financeiro', ['Faturamento']),
+    group('Gestão', ['Usuários e permissões', 'Histórico', 'Configurações']),
+  ]),
+  [ROLE.CREDIT]: Object.freeze([
+    group(null, ['Início']),
+    group('Crédito e contratação', ['Aprovação de crédito', 'Contratação', 'SE 091']),
+    group('Gestão', ['Histórico']),
+  ]),
+  [ROLE.FLAVIA]: Object.freeze([
+    group(null, ['Início']),
+    group('Regularização documental', ['Imóveis', 'Documentação']),
+    group('Gestão', ['Histórico']),
+  ]),
+  [ROLE.PETERSON]: Object.freeze([
+    group(null, ['Início']),
+    group('Débitos', ['Débitos']),
+    group('Gestão', ['Histórico']),
+  ]),
+  [ROLE.INVESTOR]: Object.freeze([
+    group(null, ['Meus imóveis']),
+  ]),
 });
+
+export const MENUS = Object.freeze(Object.fromEntries(
+  Object.entries(MENU_GROUPS).map(([role, groups]) => [role, Object.freeze(groups.flatMap(item => item.items))]),
+));
 
 export const SECTOR = Object.freeze({
   GENERAL: 'geral',

@@ -23,7 +23,6 @@
       </div>
       <div class="header-actions">
         <span id="mode-badge" class="pill warning">Carregando</span>
-        <button id="logout-button" class="alt hidden" type="button">Sair</button>
       </div>
     </header>
 
@@ -48,9 +47,24 @@
     </main>
 
     <div id="app-shell" class="hidden">
-      <nav id="role-switcher" aria-label="Perfis de demonstração"></nav>
-      <nav id="main-menu" aria-label="Menu principal"></nav>
-      <main id="app" tabindex="-1"></main>
+      <aside class="sidebar">
+        <div class="sidebar-brand">
+          <img src="./assets/marca-cardoso.png" alt="">
+          <div><span class="brand-name">Central do <em>Investidor</em></span><small>Cardoso Broker</small></div>
+        </div>
+        <nav id="main-menu" aria-label="Menu principal"></nav>
+        <div id="sidebar-user" class="sidebar-user"></div>
+      </aside>
+      <div class="app-main">
+        <div class="app-topbar">
+          <nav id="role-switcher" aria-label="Perfis de demonstração"></nav>
+          <div class="topbar-actions">
+            <span id="app-mode-badge" class="pill"></span>
+            <button id="logout-button" class="alt hidden" type="button">Sair</button>
+          </div>
+        </div>
+        <main id="app" tabindex="-1"></main>
+      </div>
     </div>
 
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
