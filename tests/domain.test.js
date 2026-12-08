@@ -109,3 +109,19 @@ test('CRM: CPF formatado e mascarado, e menu do administrador sem cadastro solto
   assert.equal(isNegotiated({ crm_stage: 'Negociado' }), true);
   assert.equal(isNegotiated({ crm_stage: 'Novo' }), false);
 });
+
+test('leitura por IA: junta sugestões, omite o que já está na ficha e avisa nomes diferentes', async () => {
+  const { pendingSuggestions } = await import('../src/domain.js');
+  const attachments = [
+    { id: 'a', kind: 'documento_foto', ai_status: 'lido', created_at: '2026-12-08T10:00:00Z', ai_extracted: { document_type: 'CNH', fields: { display_name: 'Maria Teste', cpf: '52998224725', birth_date: '1985-03-14' }, warnings: [] } },
+    { id: 'b', kind: 'comprovante_renda', ai_status: 'lido', created_at: '2026-12-08T11:00:00Z', ai_extracted: { document_type: 'Holerite', fields: { display_name: 'Maria S. Teste', income: '4850.00' }, warnings: ['documento cortado'] } },
+    { id: 'c', kind: 'declaracao_ir', ai_status: 'conferido', created_at: '2026-12-08T12:00:00Z', ai_extracted: { fields: { cpf: '11144477735' } } },
+  ];
+  const result = pendingSuggestions(attachments, { display_name: 'Maria Teste', cpf: '52998224725' }, { income: null });
+  assert.deepEqual(result.attachmentIds.sort(), ['a', 'b']);
+  assert.ok(!result.rows.some(row => row.key === 'cpf'), 'CPF igual ao da ficha não aparece');
+  assert.equal(result.rows.find(row => row.key === 'income').target, 'credit');
+  assert.equal(result.rows.find(row => row.key === 'display_name').value, 'Maria S. Teste', 'vale o documento mais recente');
+  assert.ok(result.warnings.some(text => text.includes('nome não é o mesmo')));
+  assert.ok(result.warnings.some(text => text.includes('documento cortado')));
+});

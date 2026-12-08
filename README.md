@@ -78,6 +78,7 @@ Não execute `db reset --remote` em produção: esse comando apaga os dados remo
 2. Configure-os em Edge Function Secrets, junto com `ALLOWED_ORIGINS=https://SEU-DOMINIO`.
 3. Segredos ficam somente no Supabase. Não os coloque em `src/config.js`.
 4. Implante `cpf-login`, `admin-create-user` e, temporariamente, `bootstrap-owner`.
+5. Leitura de documentos por IA (opcional): cadastre `ANTHROPIC_API_KEY` em Edge Function Secrets. Sem ela, os anexos são guardados normalmente e aparecem como "Leitura automática desligada". `ANTHROPIC_MODEL` troca o modelo (padrão `claude-opus-5-5`).
 
 ### 4.3 Criar o primeiro proprietário
 
@@ -123,7 +124,8 @@ Os nomes entre crases são os valores internos gravados no banco; a interface mo
 
 - Não existe integração com Gmail, WhatsApp ou sistemas da CAIXA.
 - Aprovações, atestes, pagamentos e baixas são confirmações manuais.
-- O bucket privado está preparado, mas upload de documentos reais não foi liberado na interface; faltam antivírus, retenção e validação LGPD.
+- Anexos ficam no bucket privado `cardoso-private-documents`, pasta `people/<investidor>/`, com acesso por função (Débitos vê só proposta e boleto; o investidor só os próprios). Faltam antivírus, política de retenção e a atualização do documento LGPD antes de receber documentos reais.
+- A leitura por IA envia o arquivo à API da Anthropic (operadora de dados). Os dados lidos ficam como sugestão e só entram na ficha depois da conferência de alguém da equipe.
 - Não há recuperação autônoma de senha porque o login não usa e-mail ou telefone. Até existir um fluxo dedicado, a redefinição deve ser administrativa e auditada.
 - Não há MFA nesta versão.
 - A aplicação ainda precisa de homologação multiusuário, teste de carga, monitoramento e auditoria independente antes de produção.

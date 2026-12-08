@@ -299,3 +299,61 @@ export function creditCaseComplete(state, creditCase) {
 export function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 }
+
+// Anexos (fase 3). Os valores internos são os do enum public.attachment_kind.
+export const ATTACHMENT_KINDS = Object.freeze({
+  documento_foto: { label: 'Documento com foto (RG ou CNH)', hint: 'Frente e verso, legível', personal: true },
+  comprovante_residencia: { label: 'Comprovante de residência', hint: 'Conta de luz, água ou telefone recente', personal: true },
+  comprovante_renda: { label: 'Comprovante de renda', hint: 'Holerite ou extrato dos últimos 3 meses', personal: true },
+  declaracao_ir: { label: 'Declaração de IR', hint: 'Último ano, com recibo de entrega', personal: true },
+  certidao_estado_civil: { label: 'Certidão de estado civil', hint: 'Nascimento ou casamento', personal: true },
+  proposta: { label: 'Proposta CAIXA', hint: 'Do imóvel', personal: false },
+  boleto: { label: 'Boleto', hint: 'Do imóvel', personal: false },
+  rgi: { label: 'Matrícula (RGI)', hint: 'Do imóvel', personal: false },
+  iptu: { label: 'IPTU', hint: 'Do imóvel', personal: false },
+  outro: { label: 'Outro documento', hint: '', personal: true },
+});
+
+// O que o cliente envia pelo portal.
+export const CLIENT_REQUIRED_KINDS = Object.freeze(['documento_foto', 'comprovante_residencia', 'comprovante_renda', 'declaracao_ir']);
+
+// Campos que a leitura por IA pode sugerir, onde cada um é gravado e como aparece.
+export const AI_FIELDS = Object.freeze([
+  { key: 'display_name', label: 'Nome completo', target: 'investor' },
+  { key: 'cpf', label: 'CPF', target: 'investor' },
+  { key: 'birth_date', label: 'Data de nascimento', target: 'investor' },
+  { key: 'rg_number', label: 'RG', target: 'investor' },
+  { key: 'address', label: 'Endereço', target: 'investor' },
+  { key: 'city', label: 'Cidade', target: 'investor' },
+  { key: 'state', label: 'UF', target: 'investor' },
+  { key: 'cep', label: 'CEP', target: 'investor' },
+  { key: 'email', label: 'E-mail', target: 'investor' },
+  { key: 'mobile', label: 'Celular', target: 'investor' },
+  { key: 'profession', label: 'Profissão', target: 'credit' },
+  { key: 'income', label: 'Renda mensal', target: 'credit' },
+]);
+
+const comparable = value => String(value ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/gi, '').toLowerCase();
+
+// Junta as leituras ainda não conferidas de uma pessoa: para cada campo, o valor mais recente
+// e de qual documento veio. Campos iguais ao que já está na ficha são omitidos.
+export function pendingSuggestions(attachments, investor, credit) {
+  const read = attachments.filter(item => item.ai_status === 'lido' && item.ai_extracted).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+  const rows = [];
+  for (const field of AI_FIELDS) {
+    const source = read.find(item => item.ai_extracted.fields?.[field.key]);
+    if (!source) continue;
+    const value = source.ai_extracted.fields[field.key];
+    const current = field.target === 'credit' ? credit?.[field.key] : investor?.[field.key];
+    if (current != null && current !== '' && comparable(current) === comparable(field.key === 'income' ? Number(value) : value)) continue;
+    if (field.key === 'income' && current != null && Number(current) === Number(value)) continue;
+    rows.push({ ...field, value, current: current ?? null, source_id: source.id, source_kind: source.kind, source_type: source.ai_extracted.document_type });
+  }
+  const names = [...new Set(read.map(item => item.ai_extracted.fields?.display_name).filter(Boolean).map(comparable))];
+  const warnings = read.flatMap(item => (item.ai_extracted.warnings ?? []).map(text => `${ATTACHMENT_KINDS[item.kind]?.label ?? 'Documento'}: ${text}`));
+  if (names.length > 1) warnings.unshift('O nome não é o mesmo em todos os documentos. Confira antes de aplicar.');
+  if (investor?.display_name && names.length === 1 && names[0] !== comparable(investor.display_name)) {
+    warnings.unshift('O nome lido nos documentos é diferente do nome da ficha.');
+  }
+  return { rows, warnings, attachmentIds: read.map(item => item.id) };
+}

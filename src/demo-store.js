@@ -100,6 +100,7 @@ function seed() {
     invoiceBatches: [],
     settings: { extra_documents: [], credit_extra_documents: [] },
     auditLog: [],
+    attachments: [],
   };
 }
 
@@ -110,6 +111,8 @@ function clone(value) {
 export class DemoStore {
   constructor() {
     this.state = this.#read();
+    this.state.attachments ??= [];
+    this.files = new Map();
   }
 
   #read() {
@@ -182,6 +185,7 @@ export class DemoStore {
       state.creditDocuments = state.creditDocuments.filter(item => item.investor_id === profile.investor_id);
       state.invoiceBatches = [];
       state.auditLog = [];
+      state.attachments = state.attachments.filter(item => item.investor_id === profile.investor_id);
     } else if (profile?.app_role === ROLE.CREDIT) {
       state.documents = state.documents.filter(item => ['contrato_caixa_registrado', 'rgi_registrado'].includes(item.code));
       state.registryRequirements = [];
@@ -198,6 +202,7 @@ export class DemoStore {
       state.invoiceBatches = [];
     } else if (profile?.app_role === ROLE.PETERSON) {
       state.investors = state.investors.filter(item => item.crm_stage === NEGOTIATED);
+      state.attachments = state.attachments.filter(item => ['proposta', 'boleto'].includes(item.kind));
       state.documents = [];
       state.registryRequirements = [];
       state.creditCases = [];
@@ -206,7 +211,59 @@ export class DemoStore {
       state.billingSteps = [];
       state.invoiceBatches = [];
     }
+    state.attachments ??= [];
+    const visible = new Set(state.investors.map(item => item.id));
+    state.attachments = state.attachments.filter(item => visible.has(item.investor_id));
     return state;
+  }
+
+  async uploadAttachment({ investorId, propertyId = null, kind, file }) {
+    if (!['application/pdf', 'image/jpeg', 'image/png'].includes(file.type)) throw new Error('Envie PDF, JPG ou PNG.');
+    if (file.size > 10 * 1024 * 1024) throw new Error('O arquivo passa de 10 MB.');
+    const profile = this.getSession();
+    const attachment = {
+      id: id('att'), investor_id: investorId, property_id: propertyId || null, kind,
+      file_name: file.name.slice(0, 200), mime_type: file.type, size_bytes: file.size,
+      storage_path: `people/${investorId}/${id('file')}`, uploaded_by_name: profile?.display_name ?? 'Sistema',
+      uploaded_by_client: profile?.app_role === ROLE.INVESTOR, ai_status: 'pendente', ai_extracted: null,
+      ai_error: null, ai_read_at: null, reviewed_at: null, created_at: iso(),
+    };
+    this.files.set(attachment.id, URL.createObjectURL(file));
+    this.state.attachments.unshift(attachment);
+    this.#audit('attachments', attachment.id, 'INSERT', SECTOR.CREDIT, investorId, `Documento ${kind.replaceAll('_', ' ')} enviado`);
+    this.#write();
+    return attachment;
+  }
+
+  // Leitura simulada: no modo demonstrativo não há IA; devolve dados fictícios por tipo de documento.
+  async readAttachment(attachmentId) {
+    const item = this.state.attachments.find(entry => entry.id === attachmentId);
+    if (!item || !['pendente', 'erro', 'indisponivel'].includes(item.ai_status)) return { ok: true, status: item?.ai_status };
+    await new Promise(resolve => setTimeout(resolve, 900));
+    const person = this.state.investors.find(entry => entry.id === item.investor_id);
+    const first = (person?.display_name ?? 'Cliente').split(' ')[0];
+    const samples = {
+      documento_foto: { document_type: 'CNH', fields: { display_name: `${first} Aparecida Teste`, cpf: '52998224725', birth_date: '1985-03-14', rg_number: '12.345.678-9' }, warnings: [] },
+      comprovante_residencia: { document_type: 'Comprovante de residência', fields: { display_name: `${first} Aparecida Teste`, address: 'Rua das Flores, 120, Centro', city: 'Niterói', state: 'RJ', cep: '24020000' }, warnings: [] },
+      comprovante_renda: { document_type: 'Holerite', fields: { display_name: `${first} Aparecida Teste`, income: '4850.00', profession: 'Analista administrativa' }, warnings: [] },
+      declaracao_ir: { document_type: 'Declaração de IR', fields: { display_name: `${first} Aparecida Teste`, cpf: '52998224725', income: '5120.00' }, warnings: ['Recibo de entrega não encontrado no arquivo.'] },
+    };
+    Object.assign(item, { ai_status: 'lido', ai_read_at: iso(), ai_extracted: samples[item.kind] ?? { document_type: 'Outro', fields: {}, warnings: [] } });
+    this.#write();
+    return { ok: true, status: 'lido' };
+  }
+
+  async attachmentUrl(attachment) {
+    const url = this.files.get(attachment.id);
+    if (!url) throw new Error('No modo demonstrativo o arquivo só fica disponível até recarregar a página.');
+    return url;
+  }
+
+  async reviewAttachments(attachmentIds, status) {
+    for (const item of this.state.attachments) {
+      if (attachmentIds.includes(item.id)) Object.assign(item, { ai_status: status, reviewed_at: iso() });
+    }
+    this.#write();
   }
 
   async createAccess() {
