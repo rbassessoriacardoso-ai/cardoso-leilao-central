@@ -14,6 +14,13 @@ function assertConfigured(config) {
   }
 }
 
+function friendlyDbError(error) {
+  if (error.code === '23505' && /cpf/i.test(error.message)) return 'Já existe um cadastro com este CPF. Procure a pessoa no CRM ou em Investidores.';
+  if (error.code === '23505' && /caixa_property_ref/i.test(error.message)) return 'Já existe um imóvel com este código CAIXA.';
+  if (error.code === '23514') return 'Algum campo está em formato inválido. Confira CPF (11 dígitos), UF (2 letras), CEP (8 dígitos) e e-mail.';
+  return error.message;
+}
+
 function unwrap(result, context) {
   if (result.error) throw new Error(`${context}: ${result.error.message}`);
   return result.data ?? [];
@@ -118,13 +125,23 @@ export class SupabaseStore {
 
   async createInvestor(input) {
     const { data, error } = await this.client.from('investors').insert(input).select().single();
-    if (error) throw new Error(error.message);
+    if (error) throw new Error(friendlyDbError(error));
     return data;
+  }
+
+  async updateInvestor(investorId, changes) {
+    const { error } = await this.client.from('investors').update(changes).eq('id', investorId);
+    if (error) throw new Error(friendlyDbError(error));
+  }
+
+  async requestCredit(investorId) {
+    const { error } = await this.client.from('credit_cases').upsert({ investor_id: investorId }, { onConflict: 'investor_id', ignoreDuplicates: true });
+    if (error) throw new Error(friendlyDbError(error));
   }
 
   async createProperty(input) {
     const { data, error } = await this.client.from('properties').insert(input).select().single();
-    if (error) throw new Error(error.message);
+    if (error) throw new Error(friendlyDbError(error));
     return data;
   }
 

@@ -98,3 +98,14 @@ test('valida CPF sem aceitar sequências repetidas', () => {
   assert.equal(isValidCpf('111.111.111-11'), false);
   assert.equal(isValidCpf('123'), false);
 });
+
+test('CRM: CPF formatado e mascarado, e menu do administrador sem cadastro solto de imóveis', async () => {
+  const { formatCpf, maskCpf, MENUS, ROLE, isNegotiated } = await import('../src/domain.js');
+  assert.equal(formatCpf('11144477735'), '111.444.777-35');
+  assert.equal(maskCpf('11144477735'), '•••.444.777-••');
+  assert.equal(maskCpf(null), '—');
+  assert.ok(MENUS[ROLE.ADMIN].includes('CRM'));
+  assert.ok(!MENUS[ROLE.ADMIN].includes('Imóveis'));
+  assert.equal(isNegotiated({ crm_stage: 'Negociado' }), true);
+  assert.equal(isNegotiated({ crm_stage: 'Novo' }), false);
+});

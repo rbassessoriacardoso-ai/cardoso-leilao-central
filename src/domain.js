@@ -29,7 +29,7 @@ const group = (section, items) => Object.freeze({ section, items: Object.freeze(
 export const MENU_GROUPS = Object.freeze({
   [ROLE.ADMIN]: Object.freeze([
     group(null, ['Início']),
-    group('Comercial', ['Investidores', 'Imóveis']),
+    group('Comercial', ['CRM', 'Investidores']),
     group('Crédito e contratação', ['Aprovação de crédito', 'Contratação', 'SE 091']),
     group('Regularização documental', ['Documentação']),
     group('Débitos', ['Débitos']),
@@ -59,6 +59,27 @@ export const MENU_GROUPS = Object.freeze({
 export const MENUS = Object.freeze(Object.fromEntries(
   Object.entries(MENU_GROUPS).map(([role, groups]) => [role, Object.freeze(groups.flatMap(item => item.items))]),
 ));
+
+export const CRM_STAGES = Object.freeze(['Novo', 'Em atendimento', 'Em negociação', 'Pendente de retorno']);
+export const NEGOTIATED = 'Negociado';
+export const LOST = 'Perdido';
+export const LEAD_INTERESTS = Object.freeze(['À vista', 'Financiado', 'FGTS', 'Ambos']);
+export const LEAD_PURPOSES = Object.freeze(['Moradia', 'Investimento']);
+export const LEAD_ORIGINS = Object.freeze(['YouTube', 'Instagram', 'Indicação', 'Site', 'WhatsApp', 'Outro']);
+
+export function isNegotiated(investor) {
+  return investor?.crm_stage === NEGOTIATED;
+}
+
+export function formatCpf(value) {
+  const digits = String(value ?? '').replace(/\D/g, '');
+  return digits.length === 11 ? `${digits.slice(0, 3)}.${digits.slice(3, 6)}.${digits.slice(6, 9)}-${digits.slice(9)}` : '';
+}
+
+export function maskCpf(value) {
+  const digits = String(value ?? '').replace(/\D/g, '');
+  return digits.length === 11 ? `•••.${digits.slice(3, 6)}.${digits.slice(6, 9)}-••` : '—';
+}
 
 export const SECTOR = Object.freeze({
   GENERAL: 'geral',

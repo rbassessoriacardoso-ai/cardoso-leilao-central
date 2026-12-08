@@ -3,6 +3,17 @@ import { DemoStore, DEMO_ACCOUNTS } from './demo-store.js';
 import {
   BILLING_STEPS,
   CREDIT_FIELDS,
+  CRM_STAGES,
+  LEAD_INTERESTS,
+  LEAD_ORIGINS,
+  LEAD_PURPOSES,
+  LOST,
+  NEGOTIATED,
+  formatCpf,
+  isNegotiated,
+  isValidCpf,
+  maskCpf,
+  normalizeCpf,
   DEBT_RESPONSIBILITIES,
   FINAL_DOCUMENTS,
   FLOWS,
@@ -146,7 +157,9 @@ function render() {
 
   if (page === 'Início') html += renderHome();
   else if (page === 'Usuários e permissões') html += renderAccesses();
+  else if (page === 'CRM') html += renderCrm();
   else if (page === 'Investidores') html += renderInvestors();
+  else if (page === 'Ficha do investidor') html += renderInvestorFile();
   else if (['Imóveis', 'Documentação', 'Débitos', 'Meus imóveis'].includes(page)) html += renderPropertyWorkspace();
   else if (page === 'Aprovação de crédito') html += renderCredit();
   else if (page === 'Contratação') html += renderContracting();
@@ -161,6 +174,7 @@ function render() {
 
 const MENU_ICONS = Object.freeze({
   'Início': '<path d="M3 11l9-7 9 7v9H3z"/>',
+  'CRM': '<path d="M4 5h16l-6 7v6l-4 2v-8z"/>',
   'Investidores': '<circle cx="9" cy="8" r="3"/><path d="M3 20c0-4 3-6 6-6s6 2 6 6M16 11a3 3 0 1 0 0-6M21 20c0-3-1.5-5-4-5.6"/>',
   'Imóveis': '<path d="M4 20V9l8-5 8 5v11"/><path d="M9 20v-6h6v6"/>',
   'Meus imóveis': '<path d="M4 20V9l8-5 8 5v11"/><path d="M9 20v-6h6v6"/>',
@@ -179,6 +193,13 @@ function initials(name) {
   return String(name || '?').trim().split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase();
 }
 
+function menuActive(item) {
+  if (item === page) return true;
+  if (page !== 'Ficha do investidor') return false;
+  const investor = state.investors.find(entry => entry.id === selectedInvestorId);
+  return item === (isNegotiated(investor) ? 'Investidores' : 'CRM');
+}
+
 function renderNavigation() {
   const roles = $('role-switcher');
   if (modeIsDemo()) {
@@ -191,7 +212,7 @@ function renderNavigation() {
   $('app-mode-badge').className = badge.className;
   $('main-menu').innerHTML = (MENU_GROUPS[profile.app_role] ?? []).map(groupItem => `
     ${groupItem.section ? `<p class="menu-section">${escapeHtml(groupItem.section)}</p>` : ''}
-    ${groupItem.items.map(item => `<button type="button" class="menu-item ${item === page ? 'active' : ''}" data-action="go" data-page="${escapeHtml(item)}" ${item === page ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${MENU_ICONS[item] ?? ''}</svg><span>${escapeHtml(item)}</span></button>`).join('')}`).join('');
+    ${groupItem.items.map(item => `<button type="button" class="menu-item ${menuActive(item) ? 'active' : ''}" data-action="go" data-page="${escapeHtml(item)}" ${menuActive(item) ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${MENU_ICONS[item] ?? ''}</svg><span>${escapeHtml(item)}</span></button>`).join('')}`).join('');
   $('sidebar-user').innerHTML = `<span class="avatar">${escapeHtml(initials(profile.display_name))}</span><div><b>${escapeHtml(profile.display_name)}</b><small>${escapeHtml(ROLE_LABEL[profile.app_role])}</small></div>`;
 }
 
@@ -386,7 +407,7 @@ function homeMetrics() {
     + kpi('Registros concluídos', registered.length, `${properties.filter(propertyDebtsComplete).length} com débitos concluídos`)
     + kpi('Créditos aprovados', approved, `${refused} reprovados`)
     + kpi('Comissão prevista', money(forecast), `sobre ${registered.filter(item => !billingComplete(state, item)).length} imóveis registrados`)
-    + kpi('Investidores', state.investors.length)
+    + kpi('Leads no CRM', state.investors.filter(item => !isNegotiated(item) && item.crm_stage !== LOST).length, `${state.investors.filter(item => item.crm_stage === 'Pendente de retorno').length} pendentes de retorno`)
     + kpi('SE 091 pendentes', properties.filter(se091Pending).length)
     + kpi('Aptos a faturar', properties.filter(billingPending).length)
     + kpi('Exigências de cartório', state.registryRequirements.filter(item => !item.resolved_at).length, 'em aberto');
@@ -404,7 +425,7 @@ function teamNow() {
 }
 
 const QUICK_ACTIONS = Object.freeze({
-  [ROLE.ADMIN]: [['＋ Novo investidor', 'Investidores'], ['Novo acesso', 'Usuários e permissões'], ['Faturamento', 'Faturamento']],
+  [ROLE.ADMIN]: [['＋ Novo lead', 'CRM'], ['Investidores', 'Investidores'], ['Faturamento', 'Faturamento']],
   [ROLE.CREDIT]: [['Aprovação de crédito', 'Aprovação de crédito'], ['Contratação', 'Contratação'], ['SE 091', 'SE 091']],
   [ROLE.FLAVIA]: [['Documentação', 'Documentação'], ['Imóveis', 'Imóveis']],
   [ROLE.PETERSON]: [['Débitos', 'Débitos']],
@@ -435,15 +456,178 @@ function renderHome() {
     ${renderKanban()}`;
 }
 
+const canEditPeople = () => [ROLE.ADMIN, ROLE.CREDIT].includes(profile.app_role);
+const optionList = (values, current, empty = 'Selecione') => `<option value="">${escapeHtml(empty)}</option>${values.map(value => `<option ${value === current ? 'selected' : ''}>${escapeHtml(value)}</option>`).join('')}`;
+const formatDate = value => value ? new Date(`${String(value).slice(0, 10)}T12:00:00`).toLocaleDateString('pt-BR') : '';
+const creditOf = investorId => state.creditCases.find(item => item.investor_id === investorId);
+
+function leadTags(person) {
+  const tags = [];
+  if (person.interest) tags.push(`<span class="tag tag-mode">${escapeHtml(person.interest)}</span>`);
+  if (person.purpose) tags.push(`<span class="tag tag-purpose">${escapeHtml(person.purpose)}</span>`);
+  const credit = creditOf(person.id);
+  if (credit) tags.push(`<span class="tag ${credit.status === 'Aprovado' ? 'tag-ok' : credit.status === 'Reprovado' ? 'tag-bad' : 'tag-wait'}">Crédito: ${escapeHtml(credit.status)}</span>`);
+  return tags.join('');
+}
+
+function leadCard(person) {
+  const contact = person.next_contact_at ? `Retornar ${formatDate(person.next_contact_at)}` : person.last_contact_at ? `Último contato ${formatDate(person.last_contact_at)}` : `Entrou ${formatDate(person.created_at)}`;
+  const late = person.next_contact_at && person.next_contact_at < new Date().toISOString().slice(0, 10);
+  const edit = canEditPeople();
+  return `<article class="kanban-card lead-card">
+    <h4>${escapeHtml(person.display_name)}</h4>
+    <p class="kanban-meta">${escapeHtml(person.origin || 'Origem não informada')} · ${escapeHtml(contact)}${late ? ' · <b class="late">atrasado</b>' : ''}</p>
+    <div class="tags">${leadTags(person)}</div>
+    ${edit ? `<label class="sr-only" for="stage-${person.id}">Etapa</label><select id="stage-${person.id}" class="lead-stage" data-action="lead-stage" data-investor-id="${person.id}">${[...CRM_STAGES, LOST].map(stage => `<option ${stage === person.crm_stage ? 'selected' : ''}>${escapeHtml(stage)}</option>`).join('')}</select>` : ''}
+    <div class="kanban-actions">
+      <button type="button" class="alt" data-action="open-investor" data-investor-id="${person.id}">Abrir ficha</button>
+      ${edit && !creditOf(person.id) ? `<button type="button" class="alt" data-action="request-credit" data-investor-id="${person.id}">Pedir crédito</button>` : ''}
+      ${profile.app_role === ROLE.ADMIN ? `<button type="button" class="kanban-advance" data-action="convert-lead" data-investor-id="${person.id}">Negociado ✓</button>` : ''}
+    </div>
+  </article>`;
+}
+
+function leadForm() {
+  return `<details class="card lead-form" ${state.investors.some(item => !isNegotiated(item)) ? '' : 'open'}><summary><b>＋ Novo lead</b> <small class="muted">nome, contato, interesse e finalidade</small></summary>
+    <form data-form="add-lead">
+      <div class="field-grid">
+        <div><label>Nome</label><input name="display_name" required minlength="2" maxlength="160"></div>
+        <div><label>CPF</label><input name="cpf" inputmode="numeric" autocomplete="off" placeholder="000.000.000-00"></div>
+        <div><label>Celular</label><input name="mobile" inputmode="tel" maxlength="30"></div>
+        <div><label>Telefone</label><input name="phone" inputmode="tel" maxlength="30"></div>
+        <div><label>E-mail</label><input name="email" type="email" maxlength="160"></div>
+        <div><label>Interesse</label><select name="interest">${optionList(LEAD_INTERESTS)}</select></div>
+        <div><label>Finalidade</label><select name="purpose">${optionList(LEAD_PURPOSES)}</select></div>
+        <div><label>Origem</label><select name="origin">${optionList(LEAD_ORIGINS)}</select></div>
+      </div>
+      <div class="actions"><button type="submit">Cadastrar lead</button></div>
+    </form></details>`;
+}
+
+function renderCrm() {
+  const leads = state.investors.filter(item => !isNegotiated(item));
+  const columns = CRM_STAGES.map(stage => {
+    const items = leads.filter(item => item.crm_stage === stage);
+    return `<section class="kanban-column crm-column"><header><span>${escapeHtml(stage)}</span><b>${items.length}</b></header>${items.map(leadCard).join('') || '<p class="kanban-empty">Ninguém nesta etapa.</p>'}</section>`;
+  }).join('');
+  const negotiated = state.investors.filter(isNegotiated).length;
+  const lost = leads.filter(item => item.crm_stage === LOST).length;
+  return `<p class="muted page-intro">Todo contato entra aqui. Ao marcar como <b>Negociado</b>, a pessoa vai para Investidores com os mesmos dados, sem recadastro.</p>
+    ${canEditPeople() ? leadForm() : ''}
+    <div class="kanban crm-kanban">${columns}
+      <section class="kanban-column crm-column crm-done"><header><span>Negociados</span><b>${negotiated}</b></header><p class="kanban-empty">Clientes convertidos ficam em <button type="button" class="link" data-action="go" data-page="Investidores">Investidores</button>.</p>${lost ? `<p class="kanban-empty">${lost} ${lost === 1 ? 'contato perdido' : 'contatos perdidos'} (fora do funil).</p>` : ''}</section>
+    </div>`;
+}
+
+function propertyLanes(property) {
+  const info = phaseOf(property);
+  const completed = info.completed;
+  const financed = property.purchase_mode === 'Financiado';
+  const creditSteps = info.flow.filter(item => item.sector === SECTOR.CREDIT);
+  const credit = !creditSteps.length ? 'Não se aplica' : creditSteps.every(item => completed.has(item.code)) ? 'Concluído' : info.step?.sector === SECTOR.CREDIT ? info.step.label : 'Aguardando';
+  const regularization = isRegistered(state, property) ? 'Registro concluído' : [SECTOR.REGULARIZATION, SECTOR.GENERAL].includes(info.step?.sector) ? info.step.label : 'Aguardando';
+  const debts = state.debts.filter(item => item.property_id === property.id);
+  const debt = !debts.length ? '—' : debts.every(debtIsComplete) ? 'Concluído' : debtsReleased(state, property) ? 'Em tratamento' : 'Aguardando liberação';
+  const se091 = !financed ? 'Não se aplica' : isSe091Complete(state, property) ? 'Concluído' : isRegistered(state, property) ? 'Pendente' : 'Após o registro';
+  const lanes = [['Crédito', credit], ['Regularização', regularization], ['Débitos', debt], ['SE 091', se091]];
+  if (profile.app_role === ROLE.ADMIN) lanes.push(['Financeiro', billingComplete(state, property) ? 'Faturado' : isReadyForBilling(state, property) ? 'Apto a faturar' : 'Aguardando registro']);
+  return `<div class="lanes">${lanes.map(([label, value]) => `<div class="lane"><b>${escapeHtml(label)}</b>${escapeHtml(value)}</div>`).join('')}</div>`;
+}
+
 function renderInvestors() {
-  const form = profile.app_role === ROLE.ADMIN ? `<form class="card" data-form="add-investor">
-    <h3>Novo investidor</h3>
-    <p class="muted">Cadastre apenas dados fictícios no modo local. O CPF de acesso é criado separadamente pela função administrativa segura.</p>
-    <div class="field-grid"><div><label>Nome</label><input name="display_name" required></div><div><label>Referência interna</label><input name="external_ref" required placeholder="Ex.: CLIENTE-001"></div></div>
-    <div class="actions"><button type="submit">Cadastrar</button></div>
-  </form>` : '';
-  const rows = state.investors.map(investor => `<tr><td>${escapeHtml(investor.display_name)}</td><td>${escapeHtml(investor.external_ref || '—')}</td><td>${state.properties.filter(item => item.investor_id === investor.id).length}</td><td><button type="button" class="alt" data-action="select-investor" data-investor-id="${investor.id}">Abrir crédito</button></td></tr>`).join('');
-  return `${form}<div class="card scroll"><table><thead><tr><th>Investidor</th><th>Referência</th><th>Imóveis</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="4">Nenhum cadastro.</td></tr>'}</tbody></table></div>`;
+  const people = state.investors.filter(isNegotiated);
+  const rows = people.map(person => {
+    const owned = state.properties.filter(item => item.investor_id === person.id);
+    const modes = [...new Set(owned.map(item => item.purchase_mode))].join(', ') || person.interest || '—';
+    const search = [person.display_name, person.cpf, normalizeCpf(person.mobile), normalizeCpf(person.phone), person.email, person.external_ref].filter(Boolean).join(' ').toLowerCase();
+    return `<tr data-search="${escapeHtml(search)}"><td><b>${escapeHtml(person.display_name)}</b><br><small>${escapeHtml(person.external_ref || '')}</small></td><td>${escapeHtml(maskCpf(person.cpf))}</td><td>${escapeHtml(modes)}</td><td>${owned.length}</td><td>${owned.map(item => `<span class="pill">${escapeHtml(phaseOf(item).step?.label ?? 'Registrado')}</span>`).join(' ') || '<small class="muted">sem imóvel</small>'}</td><td><button type="button" class="alt" data-action="open-investor" data-investor-id="${person.id}">Abrir ficha</button></td></tr>`;
+  }).join('');
+  return `<p class="muted page-intro">Clientes que já fecharam negócio. O imóvel é cadastrado dentro da ficha de cada um.</p>
+    <div class="card"><label for="investor-search">Buscar</label><input id="investor-search" data-action="investor-search" placeholder="Nome, CPF, telefone, e-mail ou código" autocomplete="off"></div>
+    <div class="card scroll"><table><thead><tr><th>Cliente</th><th>CPF</th><th>Modalidade</th><th>Imóveis</th><th>Etapa atual</th><th></th></tr></thead><tbody id="investor-rows">${rows || '<tr><td colspan="6">Nenhum cliente negociado ainda. Converta um lead no CRM.</td></tr>'}</tbody></table></div>`;
+}
+
+function personForm(person) {
+  const edit = canEditPeople();
+  const dis = edit ? '' : 'disabled';
+  const field = (label, name, extra = '') => `<div><label>${label}</label><input name="${name}" value="${escapeHtml(person[name] ?? '')}" ${extra} ${dis}></div>`;
+  return `<form class="card" data-form="investor-data" data-investor-id="${person.id}">
+    <h3>Dados pessoais</h3>
+    <div class="field-grid">
+      ${field('Nome', 'display_name', 'required minlength="2" maxlength="160"')}
+      <div><label>CPF</label><input name="cpf" value="${escapeHtml(formatCpf(person.cpf))}" inputmode="numeric" autocomplete="off" placeholder="000.000.000-00" ${dis}></div>
+      ${field('Celular', 'mobile', 'inputmode="tel" maxlength="30"')}
+      ${field('Telefone', 'phone', 'inputmode="tel" maxlength="30"')}
+      ${field('E-mail', 'email', 'type="email" maxlength="160"')}
+      <div><label>Interesse</label><select name="interest" ${dis}>${optionList(LEAD_INTERESTS, person.interest)}</select></div>
+      <div><label>Finalidade</label><select name="purpose" ${dis}>${optionList(LEAD_PURPOSES, person.purpose)}</select></div>
+      <div><label>Origem</label><select name="origin" ${dis}>${optionList(LEAD_ORIGINS, person.origin)}</select></div>
+      ${field('Cidade', 'city', 'maxlength="80"')}
+      ${field('UF', 'state', 'maxlength="2" placeholder="RJ"')}
+      <div><label>Último contato</label><input type="date" name="last_contact_at" value="${escapeHtml(person.last_contact_at ?? '')}" ${dis}></div>
+      <div><label>Próximo contato</label><input type="date" name="next_contact_at" value="${escapeHtml(person.next_contact_at ?? '')}" ${dis}></div>
+      ${field('Código interno', 'external_ref', 'maxlength="40"')}
+    </div>
+    <label>Observações</label><textarea name="notes" maxlength="2000" ${dis}>${escapeHtml(person.notes ?? '')}</textarea>
+    ${edit ? '<div class="actions"><button type="submit">Salvar dados</button></div>' : ''}
+  </form>`;
+}
+
+function propertyForm(person) {
+  if (profile.app_role !== ROLE.ADMIN) return '';
+  if (!person.cpf) return '<div class="card empty">Informe o CPF do cliente em Dados pessoais para vincular um imóvel.</div>';
+  return `<details class="card" ${state.properties.some(item => item.investor_id === person.id) ? '' : 'open'}><summary><b>＋ Vincular imóvel (proposta)</b> <small class="muted">anexos de proposta, boleto e RGI chegam na próxima fase</small></summary>
+    <form data-form="add-property"><input type="hidden" name="investor_id" value="${person.id}">
+      <div class="field-grid">
+        <div><label>Identificação</label><input name="name" required minlength="3" maxlength="200" placeholder="Ex.: Apto 304 · Ed. Guanabara"></div>
+        <div><label>Código CAIXA</label><input name="caixa_property_ref" maxlength="40"></div>
+        <div><label>Modalidade efetiva</label><select name="purchase_mode">${Object.keys(FLOWS).map(mode => `<option>${escapeHtml(mode)}</option>`).join('')}</select></div>
+        <div><label>Valor da aquisição</label><input name="sale_value" type="number" min="1" step="0.01" required></div>
+        <div><label>Comissão (%)</label><input name="commission_rate" type="number" min="0" max="100" step="0.01" value="5" required></div>
+        <div><label>Tipo</label><input name="property_type" maxlength="40" placeholder="Apartamento, casa…"></div>
+        <div><label>Endereço</label><input name="address" maxlength="200"></div>
+        <div><label>Cidade</label><input name="city" maxlength="80"></div>
+        <div><label>UF</label><input name="state" maxlength="2" placeholder="RJ"></div>
+        <div><label>CEP</label><input name="cep" inputmode="numeric" maxlength="9"></div>
+        <div><label>Matrícula</label><input name="registry_number" maxlength="40"></div>
+        <div><label>Cartório</label><input name="registry_office" maxlength="120"></div>
+        <div><label>Data da proposta</label><input name="proposal_date" type="date"></div>
+        <div><label>Data do arremate</label><input name="auction_date" type="date"></div>
+      </div>
+      <div class="actions"><button type="submit">Vincular imóvel</button></div>
+    </form></details>`;
+}
+
+function renderInvestorFile() {
+  const person = state.investors.find(item => item.id === selectedInvestorId);
+  if (!person) return '<div class="card empty">Cadastro não encontrado.</div>';
+  const negotiated = isNegotiated(person);
+  const credit = creditOf(person.id);
+  const owned = state.properties.filter(item => item.investor_id === person.id);
+  const canCredit = canEditPeople();
+  const creditBox = `<section class="card"><h3>Crédito</h3>${credit
+    ? `<p><span class="tag ${credit.status === 'Aprovado' ? 'tag-ok' : credit.status === 'Reprovado' ? 'tag-bad' : 'tag-wait'}">${escapeHtml(credit.status)}</span>${Number(credit.approved_limit) ? ` · ${money(credit.approved_limit)}` : ''}${credit.validity ? ` · válido até ${formatDate(credit.validity)}` : ''}</p>${canCredit ? `<button type="button" class="alt" data-action="select-investor" data-investor-id="${person.id}">Abrir análise de crédito</button>` : ''}`
+    : `<p class="muted">Nenhuma análise aberta.</p>${canCredit ? `<button type="button" class="alt" data-action="request-credit" data-investor-id="${person.id}">Pedir análise de crédito</button>` : ''}`}</section>`;
+  const properties = owned.map(property => `<article class="card property-row">
+      <div class="row between"><div><span class="pill">${escapeHtml(property.purchase_mode)}</span><h3>${escapeHtml(property.name)}</h3><small>${[property.caixa_property_ref && `Código CAIXA ${property.caixa_property_ref}`, [property.city, property.state].filter(Boolean).join('/'), money(property.sale_value)].filter(Boolean).map(escapeHtml).join(' · ')}</small></div><button type="button" class="alt" data-action="select-property" data-property-id="${property.id}">Abrir processo</button></div>
+      ${propertyLanes(property)}
+      <div class="bar"><i style="width:${progressFor(state, property)}%"></i></div>
+    </article>`).join('');
+  const history = state.auditLog.filter(item => item.investor_id === person.id).slice(0, 8)
+    .map(item => `<li><small>${new Date(item.occurred_at).toLocaleString('pt-BR')} · ${escapeHtml(item.actor_name || 'Sistema')}</small><br>${escapeHtml(item.summary || item.table_name)}</li>`).join('');
+  return `<div class="row between file-head">
+      <div><span class="tag ${negotiated ? 'tag-ok' : 'tag-wait'}">${negotiated ? 'Cliente negociado' : `Lead · ${escapeHtml(person.crm_stage)}`}</span>
+      <h2 class="file-name">${escapeHtml(person.display_name)}</h2>
+      <small class="muted">${[person.origin && `Veio de ${person.origin}`, person.created_at && `cadastro em ${formatDate(person.created_at)}`, person.converted_at && `negociado em ${formatDate(person.converted_at)}`].filter(Boolean).map(escapeHtml).join(' · ')}</small></div>
+      ${!negotiated && profile.app_role === ROLE.ADMIN ? `<button type="button" class="kanban-advance" data-action="convert-lead" data-investor-id="${person.id}">Marcar como negociado</button>` : ''}
+    </div>
+    <div class="file-grid">
+      <div>${personForm(person)}</div>
+      <div>${creditBox}
+        ${negotiated ? `<h3 class="section-title">Imóveis (${owned.length})</h3>${propertyForm(person)}${properties || '<div class="card empty">Nenhum imóvel vinculado ainda.</div>'}` : '<div class="card empty">O imóvel é vinculado depois que o lead for marcado como negociado.</div>'}
+        <section class="card"><h3>Histórico</h3>${history ? `<ul class="history">${history}</ul>` : '<p class="muted">Sem registros visíveis.</p>'}</section>
+      </div>
+    </div>`;
 }
 
 function renderAccesses() {
@@ -456,7 +640,7 @@ function renderAccesses() {
       <div><label>CPF</label><input name="cpf" inputmode="numeric" autocomplete="off" required></div>
       <div><label>Senha inicial</label><input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="72" required></div>
       <div><label>Perfil</label><select name="app_role" data-action="access-role">${Object.values(ROLE).map(role => `<option value="${role}">${escapeHtml(ROLE_LABEL[role])}</option>`).join('')}</select></div>
-      <div id="access-investor-field" class="hidden"><label>Investidor vinculado</label><select name="investor_id"><option value="">Selecione</option>${state.investors.map(investor => `<option value="${investor.id}">${escapeHtml(investor.display_name)}</option>`).join('')}</select></div>
+      <div id="access-investor-field" class="hidden"><label>Investidor vinculado</label><select name="investor_id"><option value="">Selecione</option>${state.investors.filter(isNegotiated).map(investor => `<option value="${investor.id}">${escapeHtml(investor.display_name)}</option>`).join('')}</select></div>
     </div><div class="actions"><button type="submit">Criar acesso</button></div>
   </form>`;
   const manage = item => {
@@ -476,28 +660,18 @@ function propertySelector() {
 }
 
 function renderPropertyWorkspace() {
-  const showForm = page === 'Imóveis' && profile.app_role === ROLE.ADMIN;
   const property = state.properties.find(item => item.id === selectedPropertyId) ?? state.properties[0];
-  const form = showForm ? `<form class="card" data-form="add-property">
-    <h3>Novo imóvel CAIXA</h3>
-    <div class="field-grid">
-      <div><label>Identificação</label><input name="name" required></div>
-      <div><label>Modalidade</label><select name="purchase_mode">${Object.keys(FLOWS).map(mode => `<option>${escapeHtml(mode)}</option>`).join('')}</select></div>
-      <div><label>Valor da venda</label><input name="sale_value" type="number" min="1" step="0.01" required></div>
-      <div><label>Comissão (%)</label><input name="commission_rate" type="number" min="0" max="100" step="0.01" value="5" required></div>
-      <div><label>Investidor</label><select name="investor_id">${state.investors.map(investor => `<option value="${investor.id}">${escapeHtml(investor.display_name)}</option>`).join('')}</select></div>
-    </div><div class="actions"><button type="submit">Cadastrar imóvel</button></div>
-  </form>` : '';
   if (!property) {
-    if (!showForm) return '<div class="card empty">Nenhum imóvel disponível.</div>';
-    return state.investors.length ? `${form}<div class="card empty">Nenhum imóvel cadastrado ainda.</div>` : '<div class="card empty">Cadastre um investidor em Investidores antes do primeiro imóvel.</div>';
+    return profile.app_role === ROLE.ADMIN
+      ? '<div class="card empty">Nenhum imóvel cadastrado. O imóvel é vinculado na ficha do cliente, em Investidores.</div>'
+      : '<div class="card empty">Nenhum imóvel disponível.</div>';
   }
   if (profile.app_role === ROLE.INVESTOR) {
     return `${investorPropertyTabs()}${renderInvestorTimeline(property)}${renderDocuments(property)}${renderRequirements(property)}${renderDebts(property)}`;
   }
-  let details = `${propertySelector()}${form}${renderPropertySummary(property)}`;
+  let details = `${propertySelector()}${renderPropertySummary(property)}`;
   if (page !== 'Débitos') details += renderJourney(property) + renderDocuments(property) + renderRequirements(property);
-  if (page !== 'Documentação' && page !== 'Imóveis' || profile.app_role === ROLE.INVESTOR) details += renderDebts(property);
+  if (page !== 'Documentação' && page !== 'Imóveis') details += renderDebts(property);
   return details;
 }
 
@@ -558,7 +732,7 @@ function renderCredit() {
   const editable = [ROLE.ADMIN, ROLE.CREDIT].includes(profile.app_role);
   const completed = new Set(state.creditDocuments.filter(item => item.investor_id === credit.investor_id && item.complete).map(item => item.label));
   const required = requiredCreditDocuments(credit, state.settings.credit_extra_documents ?? []);
-  const selector = `<div class="card"><label>Cliente</label><select data-action="credit-investor-selector">${state.investors.map(investor => `<option value="${investor.id}" ${investor.id === credit.investor_id ? 'selected' : ''}>${escapeHtml(investor.display_name)}</option>`).join('')}</select></div>`;
+  const selector = `<div class="card"><label>Cliente</label><select data-action="credit-investor-selector">${state.investors.map(investor => `<option value="${investor.id}" ${investor.id === credit.investor_id ? 'selected' : ''}>${escapeHtml(investor.display_name)}${isNegotiated(investor) ? '' : ` (lead · ${escapeHtml(investor.crm_stage)})`}</option>`).join('')}</select></div>`;
   const fields = CREDIT_FIELDS.map(([key, label]) => `<div><label>${escapeHtml(label)}</label><input data-action="credit-field" data-key="${key}" value="${escapeHtml(credit[key] ?? '')}" ${editable ? '' : 'disabled'}></div>`).join('');
   const documents = required.map(label => `<label class="checkbox"><input type="checkbox" data-action="credit-document" data-investor-id="${credit.investor_id}" data-label="${escapeHtml(label)}" data-complete="${completed.has(label)}" ${completed.has(label) ? 'checked' : ''} ${editable ? '' : 'disabled'}> ${escapeHtml(label)}</label>`).join('');
   return `${selector}<section class="card"><h3>Dados para aprovação</h3><div class="field-grid">${fields}<div><label>Perfil profissional</label><select data-action="credit-field" data-key="job" ${editable ? '' : 'disabled'}>${['CLT', 'Autônomo', 'Outro'].map(value => `<option ${value === credit.job ? 'selected' : ''}>${value}</option>`).join('')}</select></div><div><label>Casado</label><select data-action="credit-boolean" data-key="married" ${editable ? '' : 'disabled'}><option value="false" ${!credit.married ? 'selected' : ''}>Não</option><option value="true" ${credit.married ? 'selected' : ''}>Sim</option></select></div><div><label>Declarou IR</label><select data-action="credit-boolean" data-key="ir" ${editable ? '' : 'disabled'}><option value="false" ${!credit.ir ? 'selected' : ''}>Não</option><option value="true" ${credit.ir ? 'selected' : ''}>Sim</option></select></div>${credit.married ? `<div><label>Perfil do cônjuge</label><select data-action="credit-field" data-key="spouse_job" ${editable ? '' : 'disabled'}>${['CLT', 'Autônomo', 'Outro'].map(value => `<option ${value === credit.spouse_job ? 'selected' : ''}>${value}</option>`).join('')}</select></div><div><label>Cônjuge declarou IR</label><select data-action="credit-boolean" data-key="spouse_ir" ${editable ? '' : 'disabled'}><option value="false" ${!credit.spouse_ir ? 'selected' : ''}>Não</option><option value="true" ${credit.spouse_ir ? 'selected' : ''}>Sim</option></select></div>` : ''}</div></section><section class="card"><h3>Checklist de aprovação</h3>${documents}<p>${required.filter(label => completed.has(label)).length}/${required.length} documentos confirmados</p></section><section class="card"><h3>Decisão de crédito</h3><div class="field-grid"><div><label>Status</label><select data-action="credit-status" ${editable ? '' : 'disabled'}>${['Coleta', 'Em análise', 'Aprovado', 'Reprovado'].map(value => `<option ${value === credit.status ? 'selected' : ''}>${value}</option>`).join('')}</select></div><div><label>Valor aprovado</label><input type="number" min="0" data-action="credit-field" data-key="approved_limit" value="${Number(credit.approved_limit || 0)}" ${editable ? '' : 'disabled'}></div><div><label>Validade</label><input type="date" data-action="credit-field" data-key="validity" value="${escapeHtml(credit.validity || '')}" ${editable ? '' : 'disabled'}></div></div><p class="${creditCaseComplete(state, credit) ? 'ok' : 'warn'}">${creditCaseComplete(state, credit) ? 'Dossiê documental completo' : 'Há campos ou documentos pendentes'}</p><small>A aprovação é registrada manualmente; não existe integração com os sistemas da CAIXA.</small></section>`;
@@ -668,6 +842,15 @@ document.addEventListener('click', async event => {
     selectedPropertyId = target.dataset.propertyId;
     page = profile.app_role === ROLE.PETERSON ? 'Débitos' : profile.app_role === ROLE.INVESTOR ? 'Meus imóveis' : 'Imóveis';
     render();
+  } else if (action === 'open-investor') {
+    selectedInvestorId = target.dataset.investorId;
+    page = 'Ficha do investidor';
+    render();
+    $('app').focus();
+  } else if (action === 'request-credit') {
+    await run(() => store.requestCredit(target.dataset.investorId), 'Análise de crédito aberta. Ela aparece para o Crédito.');
+  } else if (action === 'convert-lead') {
+    await run(() => store.updateInvestor(target.dataset.investorId, { crm_stage: NEGOTIATED }), 'Cliente marcado como negociado. Ele agora está em Investidores.');
   } else if (action === 'select-investor') {
     selectedInvestorId = target.dataset.investorId;
     page = 'Aprovação de crédito';
@@ -688,7 +871,9 @@ document.addEventListener('change', async event => {
   const target = event.target.closest('[data-action]');
   if (!target) return;
   const action = target.dataset.action;
-  if (action === 'property-selector') {
+  if (action === 'lead-stage') {
+    await run(() => store.updateInvestor(target.dataset.investorId, { crm_stage: target.value }), target.value === NEGOTIATED ? 'Cliente marcado como negociado.' : 'Etapa atualizada.');
+  } else if (action === 'property-selector') {
     selectedPropertyId = target.value;
     render();
   } else if (action === 'credit-investor-selector') {
@@ -724,19 +909,64 @@ document.addEventListener('change', async event => {
   }
 });
 
+document.addEventListener('input', event => {
+  if (event.target.dataset?.action !== 'investor-search') return;
+  const term = event.target.value.trim().toLowerCase();
+  const digits = term.replace(/\D/g, '');
+  document.querySelectorAll('#investor-rows tr[data-search]').forEach(row => {
+    const text = row.dataset.search;
+    row.hidden = Boolean(term) && !text.includes(term) && !(digits.length >= 3 && text.includes(digits));
+  });
+});
+
+// Converte o formulário em campos do banco: vazio vira nulo, CPF e CEP só com dígitos.
+function personPayload(data) {
+  const text = key => {
+    const value = String(data.get(key) ?? '').trim();
+    return value === '' ? null : value;
+  };
+  const cpf = normalizeCpf(data.get('cpf'));
+  if (cpf && !isValidCpf(cpf)) throw new Error('CPF inválido. Confira os dígitos.');
+  return {
+    display_name: text('display_name'), cpf: cpf || null, mobile: text('mobile'), phone: text('phone'), email: text('email'),
+    interest: text('interest'), purpose: text('purpose'), origin: text('origin'),
+    ...(data.has('city') ? { city: text('city'), state: text('state')?.toUpperCase() ?? null, notes: text('notes'), external_ref: text('external_ref'), last_contact_at: text('last_contact_at'), next_contact_at: text('next_contact_at') } : {}),
+  };
+}
+
+function propertyPayload(data) {
+  const text = key => {
+    const value = String(data.get(key) ?? '').trim();
+    return value === '' ? null : value;
+  };
+  const cep = normalizeCpf(data.get('cep'));
+  if (cep && cep.length !== 8) throw new Error('CEP precisa ter 8 dígitos.');
+  return {
+    investor_id: data.get('investor_id'), name: text('name'), caixa_property_ref: text('caixa_property_ref'), purchase_mode: data.get('purchase_mode'),
+    sale_value: Number(data.get('sale_value')), commission_rate: Number(data.get('commission_rate')), property_type: text('property_type'),
+    address: text('address'), city: text('city'), state: text('state')?.toUpperCase() ?? null, cep: cep || null,
+    registry_number: text('registry_number'), registry_office: text('registry_office'), proposal_date: text('proposal_date'), auction_date: text('auction_date'),
+  };
+}
+
 document.addEventListener('submit', async event => {
   const form = event.target.closest('[data-form]');
   if (!form) return;
   event.preventDefault();
   const data = new FormData(form);
   const kind = form.dataset.form;
-  if (kind === 'add-investor') {
-    await run(() => store.createInvestor({ display_name: data.get('display_name'), external_ref: data.get('external_ref') }), 'Investidor cadastrado.');
+  if (kind === 'add-lead') {
+    await run(async () => {
+      const lead = await store.createInvestor(personPayload(data));
+      selectedInvestorId = lead.id;
+    }, 'Lead cadastrado no CRM.');
+  } else if (kind === 'investor-data') {
+    await run(() => store.updateInvestor(form.dataset.investorId, personPayload(data)), 'Dados salvos.');
   } else if (kind === 'add-property') {
     await run(async () => {
-      const property = await store.createProperty({ name: data.get('name'), purchase_mode: data.get('purchase_mode'), sale_value: Number(data.get('sale_value')), commission_rate: Number(data.get('commission_rate')), investor_id: data.get('investor_id') });
+      const property = await store.createProperty(propertyPayload(data));
       selectedPropertyId = property.id;
-    }, 'Imóvel cadastrado.');
+    }, 'Imóvel vinculado ao cliente.');
   } else if (kind === 'add-requirement') {
     await run(() => store.addRequirement(data.get('property_id'), data.get('description')), 'Exigência adicionada.');
   } else if (kind === 'invoice-batch') {
