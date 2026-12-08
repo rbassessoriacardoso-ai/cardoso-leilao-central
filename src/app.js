@@ -8,6 +8,7 @@ import {
   FLOWS,
   INITIAL_DOCUMENTS,
   MENUS,
+  MENU_GROUPS,
   ROLE,
   ROLE_LABEL,
   SE091_REQUIRED_CODES,
@@ -37,7 +38,7 @@ const $ = id => document.getElementById(id);
 let store;
 let profile;
 let state;
-let page = 'Painel';
+let page = 'Início';
 let selectedPropertyId = null;
 let selectedInvestorId = null;
 let busy = false;
@@ -122,6 +123,7 @@ async function bootstrap() {
 }
 
 function showLogin() {
+  document.body.classList.remove('in-app');
   setHidden($('login-view'), false);
   setHidden($('app-shell'), true);
   setHidden($('logout-button'), true);
@@ -129,8 +131,9 @@ function showLogin() {
 
 async function enterApplication() {
   state = await store.loadState(profile);
-  page = MENUS[profile.app_role]?.[0] ?? 'Painel';
+  page = MENUS[profile.app_role]?.[0] ?? 'Início';
   normalizeSelections();
+  document.body.classList.add('in-app');
   setHidden($('login-view'), true);
   setHidden($('app-shell'), false);
   setHidden($('logout-button'), false);
@@ -139,11 +142,10 @@ async function enterApplication() {
 
 function render() {
   renderNavigation();
-  const title = page === 'Meus imóveis' ? 'Meus imóveis' : page;
-  let html = `<div class="row between"><div><h1>${escapeHtml(title)}</h1><p class="muted">Perfil: ${escapeHtml(ROLE_LABEL[profile.app_role])} · Nível: ${escapeHtml(profile.access_level)}</p></div><span class="pill info">Exclusivo CAIXA</span></div>`;
+  let html = page === 'Início' ? '' : `<div class="row between page-head"><div><h1>${escapeHtml(page)}</h1><p class="muted">${escapeHtml(ROLE_LABEL[profile.app_role])} · ${escapeHtml(profile.display_name)}</p></div><span class="pill info">Exclusivo CAIXA</span></div>`;
 
-  if (page === 'Painel') html += renderDashboard();
-  else if (page === 'Acessos') html += renderAccesses();
+  if (page === 'Início') html += renderHome();
+  else if (page === 'Usuários e permissões') html += renderAccesses();
   else if (page === 'Investidores') html += renderInvestors();
   else if (['Imóveis', 'Documentação', 'Débitos', 'Meus imóveis'].includes(page)) html += renderPropertyWorkspace();
   else if (page === 'Aprovação de crédito') html += renderCredit();
@@ -157,15 +159,40 @@ function render() {
   $('app').innerHTML = html;
 }
 
+const MENU_ICONS = Object.freeze({
+  'Início': '<path d="M3 11l9-7 9 7v9H3z"/>',
+  'Investidores': '<circle cx="9" cy="8" r="3"/><path d="M3 20c0-4 3-6 6-6s6 2 6 6M16 11a3 3 0 1 0 0-6M21 20c0-3-1.5-5-4-5.6"/>',
+  'Imóveis': '<path d="M4 20V9l8-5 8 5v11"/><path d="M9 20v-6h6v6"/>',
+  'Meus imóveis': '<path d="M4 20V9l8-5 8 5v11"/><path d="M9 20v-6h6v6"/>',
+  'Aprovação de crédito': '<rect x="3" y="6" width="18" height="12" rx="2"/><path d="M3 10h18"/>',
+  'Contratação': '<path d="M6 3h9l4 4v14H6z"/><path d="M9 12h7M9 16h5"/>',
+  'SE 091': '<path d="M5 12l4 4 10-10"/>',
+  'Documentação': '<path d="M4 6h16M4 12h16M4 18h10"/>',
+  'Débitos': '<circle cx="12" cy="12" r="8"/><path d="M12 8v5M12 16h.01"/>',
+  'Faturamento': '<path d="M4 18l5-6 4 3 7-9"/>',
+  'Usuários e permissões': '<circle cx="12" cy="8" r="3"/><path d="M5 20c1-4 4-5 7-5s6 1 7 5"/>',
+  'Histórico': '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
+  'Configurações': '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>',
+});
+
+function initials(name) {
+  return String(name || '?').trim().split(/\s+/).slice(0, 2).map(part => part[0]).join('').toUpperCase();
+}
+
 function renderNavigation() {
   const roles = $('role-switcher');
   if (modeIsDemo()) {
     roles.innerHTML = Object.values(ROLE).map(role => `<button type="button" class="${role === profile.app_role ? 'active' : 'alt'}" data-action="switch-role" data-role="${role}">${escapeHtml(ROLE_LABEL[role])}</button>`).join('');
-    setHidden(roles, false);
   } else {
-    roles.innerHTML = `<span class="muted">Acesso autenticado como <b>${escapeHtml(profile.display_name)}</b></span>`;
+    roles.innerHTML = `<span class="crumb">Área de trabalho <span aria-hidden="true">›</span> <b>${escapeHtml(page)}</b></span>`;
   }
-  $('main-menu').innerHTML = (MENUS[profile.app_role] ?? []).map(item => `<button type="button" class="${item === page ? 'active' : 'alt'}" data-action="go" data-page="${escapeHtml(item)}">${escapeHtml(item)}</button>`).join('');
+  const badge = $('mode-badge');
+  $('app-mode-badge').textContent = badge.textContent;
+  $('app-mode-badge').className = badge.className;
+  $('main-menu').innerHTML = (MENU_GROUPS[profile.app_role] ?? []).map(groupItem => `
+    ${groupItem.section ? `<p class="menu-section">${escapeHtml(groupItem.section)}</p>` : ''}
+    ${groupItem.items.map(item => `<button type="button" class="menu-item ${item === page ? 'active' : ''}" data-action="go" data-page="${escapeHtml(item)}" ${item === page ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${MENU_ICONS[item] ?? ''}</svg><span>${escapeHtml(item)}</span></button>`).join('')}`).join('');
+  $('sidebar-user').innerHTML = `<span class="avatar">${escapeHtml(initials(profile.display_name))}</span><div><b>${escapeHtml(profile.display_name)}</b><small>${escapeHtml(ROLE_LABEL[profile.app_role])}</small></div>`;
 }
 
 function metric(label, value) {
@@ -265,22 +292,147 @@ function investorPropertyTabs() {
   return `<div class="property-tabs">${state.properties.map(property => `<button type="button" class="${property.id === selectedPropertyId ? 'active' : 'alt'}" data-action="select-property" data-property-id="${property.id}">${escapeHtml(property.name)}</button>`).join('')}</div>`;
 }
 
-function renderDashboard() {
-  const registered = state.properties.filter(property => isRegistered(state, property)).length;
-  const debtComplete = state.properties.filter(property => {
-    const debts = state.debts.filter(item => item.property_id === property.id);
-    return debts.length === 2 && debts.every(debtIsComplete);
-  }).length;
-  const commissions = state.properties.reduce((sum, property) => sum + Number(property.sale_value) * Number(property.commission_rate) / 100, 0);
-  const creditMetrics = profile.app_role === ROLE.CREDIT
-    ? metric('Clientes em coleta', state.creditCases.filter(item => item.status === 'Coleta').length)
-      + metric('Créditos aprovados', state.creditCases.filter(item => item.status === 'Aprovado').length)
-      + metric('SE 091 pendentes', state.properties.filter(item => item.purchase_mode === 'Financiado' && isRegistered(state, item) && !isSe091Complete(state, item)).length)
-    : metric('Imóveis', state.properties.length)
-      + metric('Registros concluídos', registered)
-      + metric('Débitos concluídos', debtComplete)
-      + (profile.app_role === ROLE.ADMIN ? metric('Comissões previstas', money(commissions)) : '');
-  return `<div class="grid">${creditMetrics}</div>${renderKanban()}`;
+const TIME_ZONE = 'America/Sao_Paulo';
+
+function greeting(now = new Date()) {
+  const hour = Number(new Intl.DateTimeFormat('pt-BR', { hour: 'numeric', hourCycle: 'h23', timeZone: TIME_ZONE }).format(now));
+  const salute = hour < 12 ? 'Bom dia' : hour < 18 ? 'Boa tarde' : 'Boa noite';
+  const date = new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: 'numeric', month: 'long', timeZone: TIME_ZONE }).format(now);
+  return { salute, date };
+}
+
+function kpi(label, value, note = '', highlight = false) {
+  return `<div class="kpi ${highlight ? 'highlight' : ''}"><span class="kpi-label">${escapeHtml(label)}</span><span class="kpi-value">${escapeHtml(value)}</span>${note ? `<span class="kpi-note">${escapeHtml(note)}</span>` : ''}</div>`;
+}
+
+function propertyDebtsComplete(property) {
+  const debts = state.debts.filter(item => item.property_id === property.id);
+  return debts.length > 0 && debts.every(debtIsComplete);
+}
+
+function se091Pending(property) {
+  return property.purchase_mode === 'Financiado' && isRegistered(state, property) && !isSe091Complete(state, property);
+}
+
+function billingPending(property) {
+  return isReadyForBilling(state, property) && !billingComplete(state, property);
+}
+
+// Demandas que dependem da função de quem está logado, na ordem em que aparecem.
+function myDemands() {
+  const role = profile.app_role;
+  const items = [];
+  for (const property of state.properties) {
+    const info = phaseOf(property);
+    if (info.step && canManageSector(role, info.step.sector) && !stepBlocked(property, info.index)) {
+      items.push({ tone: info.step.sector, title: `${info.step.label} · ${property.name}`, detail: `${property.purchase_mode} · ${investorName(property.investor_id)}`, action: 'select-property', id: property.id });
+    }
+  }
+  if ([ROLE.ADMIN, ROLE.CREDIT].includes(role)) {
+    for (const credit of state.creditCases.filter(item => ['Coleta', 'Em análise'].includes(item.status))) {
+      items.push({ tone: 'credito', title: `${credit.status === 'Coleta' ? 'Coletar dados de crédito' : 'Analisar crédito'} · ${investorName(credit.investor_id)}`, detail: `Status: ${credit.status}`, action: 'select-investor', id: credit.investor_id });
+    }
+    for (const property of state.properties.filter(se091Pending)) {
+      items.push({ tone: 'credito', title: `Enviar SE 091 · ${property.name}`, detail: 'Registro concluído, falta a baixa da garantia', page: 'SE 091' });
+    }
+  }
+  if ([ROLE.ADMIN, ROLE.PETERSON].includes(role)) {
+    for (const property of state.properties.filter(item => debtsReleased(state, item) && !propertyDebtsComplete(item))) {
+      items.push({ tone: 'debitos', title: `Tratar débitos · ${property.name}`, detail: 'IPTU e condomínio aguardando conclusão', action: 'select-property', id: property.id });
+    }
+  }
+  if (role === ROLE.ADMIN) {
+    for (const property of state.properties.filter(billingPending)) {
+      items.push({ tone: 'faturamento', title: `Faturar · ${property.name}`, detail: `Comissão prevista ${money(Number(property.sale_value) * Number(property.commission_rate) / 100)}`, page: 'Faturamento' });
+    }
+  }
+  return items;
+}
+
+function demandRow(item) {
+  const attrs = item.page ? `data-action="go" data-page="${escapeHtml(item.page)}"` : item.action === 'select-investor' ? `data-action="select-investor" data-investor-id="${escapeHtml(item.id)}"` : `data-action="select-property" data-property-id="${escapeHtml(item.id)}"`;
+  return `<button type="button" class="demand" ${attrs}><i class="demand-dot tone-${escapeHtml(item.tone)}"></i><span><b>${escapeHtml(item.title)}</b><small>${escapeHtml(item.detail)}</small></span><span class="demand-go" aria-hidden="true">›</span></button>`;
+}
+
+function homeMetrics() {
+  const role = profile.app_role;
+  const properties = state.properties;
+  const registered = properties.filter(item => isRegistered(state, item));
+  const approved = state.creditCases.filter(item => item.status === 'Aprovado').length;
+  const refused = state.creditCases.filter(item => item.status === 'Reprovado').length;
+  const commission = property => Number(property.sale_value) * Number(property.commission_rate) / 100;
+  if (role === ROLE.CREDIT) {
+    return kpi('Em coleta', state.creditCases.filter(item => item.status === 'Coleta').length, 'clientes juntando documentos', true)
+      + kpi('Em análise', state.creditCases.filter(item => item.status === 'Em análise').length)
+      + kpi('Créditos aprovados', approved, `${refused} reprovados`)
+      + kpi('SE 091 pendentes', properties.filter(se091Pending).length, 'financiados já registrados');
+  }
+  if (role === ROLE.FLAVIA) {
+    return kpi('Em regularização', properties.filter(item => phaseOf(item).phase === 'regularizacao').length, 'ITBI, escritura e registro', true)
+      + kpi('Exigências abertas', state.registryRequirements.filter(item => !item.resolved_at).length, 'de cartório')
+      + kpi('Registros concluídos', registered.length)
+      + kpi('Imóveis visíveis', properties.length);
+  }
+  if (role === ROLE.PETERSON) {
+    const inQueue = properties.filter(item => debtsReleased(state, item) && !propertyDebtsComplete(item));
+    const waiting = properties.filter(item => !debtsReleased(state, item) && !propertyDebtsComplete(item));
+    return kpi('Na fila', inQueue.length, `${waiting.length} aguardando liberação da etapa anterior`, true)
+      + kpi('Com parcela CAIXA', state.debts.filter(item => ['CAIXA', 'Compartilhada'].includes(item.responsibility) && !debtIsComplete(item)).length, 'IPTU ou condomínio')
+      + kpi('Débitos concluídos', properties.filter(propertyDebtsComplete).length, 'imóveis')
+      + kpi('Imóveis visíveis', properties.length);
+  }
+  const forecast = registered.filter(item => !billingComplete(state, item)).reduce((sum, item) => sum + commission(item), 0);
+  return kpi('Imóveis negociados', properties.length, `${properties.filter(item => !processComplete(state, item)).length} em andamento`, true)
+    + kpi('Registros concluídos', registered.length, `${properties.filter(propertyDebtsComplete).length} com débitos concluídos`)
+    + kpi('Créditos aprovados', approved, `${refused} reprovados`)
+    + kpi('Comissão prevista', money(forecast), `sobre ${registered.filter(item => !billingComplete(state, item)).length} imóveis registrados`)
+    + kpi('Investidores', state.investors.length)
+    + kpi('SE 091 pendentes', properties.filter(se091Pending).length)
+    + kpi('Aptos a faturar', properties.filter(billingPending).length)
+    + kpi('Exigências de cartório', state.registryRequirements.filter(item => !item.resolved_at).length, 'em aberto');
+}
+
+function teamNow() {
+  const count = sector => state.properties.filter(item => phaseOf(item).step?.sector === sector).length;
+  const rows = [
+    { tag: 'CR', title: `Crédito · ${count(SECTOR.CREDIT)} imóveis na etapa`, detail: `${state.creditCases.filter(item => ['Coleta', 'Em análise'].includes(item.status)).length} análises em aberto · ${state.properties.filter(se091Pending).length} SE 091 pendentes` },
+    { tag: 'RD', title: `Regularização · ${count(SECTOR.REGULARIZATION) + count(SECTOR.GENERAL)} em andamento`, detail: `${state.registryRequirements.filter(item => !item.resolved_at).length} exigências de cartório abertas` },
+    { tag: 'DE', title: `Débitos · ${state.properties.filter(item => debtsReleased(state, item) && !propertyDebtsComplete(item)).length} na fila`, detail: `${state.properties.filter(propertyDebtsComplete).length} imóveis com débitos concluídos` },
+    { tag: 'FI', title: `Financeiro · ${state.properties.filter(billingPending).length} aptos a faturar`, detail: `${state.properties.filter(item => billingComplete(state, item)).length} já faturados` },
+  ];
+  return rows.map(row => `<div class="team-row"><span class="avatar small">${row.tag}</span><span><b>${escapeHtml(row.title)}</b><small>${escapeHtml(row.detail)}</small></span></div>`).join('');
+}
+
+const QUICK_ACTIONS = Object.freeze({
+  [ROLE.ADMIN]: [['＋ Novo investidor', 'Investidores'], ['Novo acesso', 'Usuários e permissões'], ['Faturamento', 'Faturamento']],
+  [ROLE.CREDIT]: [['Aprovação de crédito', 'Aprovação de crédito'], ['Contratação', 'Contratação'], ['SE 091', 'SE 091']],
+  [ROLE.FLAVIA]: [['Documentação', 'Documentação'], ['Imóveis', 'Imóveis']],
+  [ROLE.PETERSON]: [['Débitos', 'Débitos']],
+});
+
+function renderHome() {
+  const { salute, date } = greeting();
+  const firstName = String(profile.display_name || '').trim().split(/\s+/)[0] || 'tudo bem';
+  const demands = myDemands();
+  const headline = demands.length
+    ? `<em>${demands.length} ${demands.length === 1 ? 'demanda' : 'demandas'}</em> esperando por você.`
+    : '<em>Tudo em dia</em> por aqui.';
+  const quick = (QUICK_ACTIONS[profile.app_role] ?? []).map(([label, target]) => `<button type="button" class="hero-action" data-action="go" data-page="${escapeHtml(target)}">${escapeHtml(label)}</button>`).join('');
+  const isAdmin = profile.app_role === ROLE.ADMIN;
+  const demandList = demands.slice(0, 8).map(demandRow).join('') || '<p class="muted demand-empty">Nenhuma demanda para a sua função agora.</p>';
+  return `<section class="hero">
+      <div><span class="hero-kicker">${escapeHtml(salute)} · ${escapeHtml(date)}</span><h1>Olá, ${escapeHtml(firstName)}!<br>${headline}</h1></div>
+      <div class="hero-actions">${quick}</div>
+    </section>
+    <div class="kpis">${homeMetrics()}</div>
+    <section class="panel">
+      <header><h2>Minhas <em>demandas</em></h2><small>${demands.length} ${demands.length === 1 ? 'item' : 'itens'} para ${escapeHtml(ROLE_LABEL[profile.app_role])}</small></header>
+      <div class="${isAdmin ? 'panel-cols' : ''}">
+        <div class="panel-col"><p class="panel-label">Para você${demands.length > 8 ? ` · mostrando 8 de ${demands.length}` : ''}</p>${demandList}</div>
+        ${isAdmin ? `<div class="panel-col"><p class="panel-label">Equipe agora</p>${teamNow()}</div>` : ''}
+      </div>
+    </section>
+    ${renderKanban()}`;
 }
 
 function renderInvestors() {

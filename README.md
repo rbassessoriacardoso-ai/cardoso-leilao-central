@@ -86,7 +86,7 @@ Não execute `db reset --remote` em produção: esse comando apaga os dados remo
 3. Digite o nome, CPF, uma senha forte e o `BOOTSTRAP_TOKEN` quando solicitado.
 4. Confirme que o administrador consegue entrar.
 5. Imediatamente depois, exclua a função `bootstrap-owner` e remova o segredo `BOOTSTRAP_TOKEN` no painel Supabase.
-6. A partir de então, novos acessos são criados na página “Acessos” por um administrador autenticado.
+6. A partir de então, novos acessos são criados na página “Usuários e permissões” por um administrador autenticado.
 
 ### 4.4 Configurar e publicar o frontend
 
@@ -101,12 +101,12 @@ Não execute `db reset --remote` em produção: esse comando apaga os dados remo
 | Perfil | Nível | Acesso principal |
 |---|---|---|
 | Administrador | admin | gestão completa, acessos e faturamento |
-| Crédito | setor | aprovação, contratação e SE 091 |
-| Flávia | setor | jornada, documentos e regularização |
-| Peterson | setor | IPTU, condomínio e certidões |
+| Analista de crédito (`credito`) | setor | aprovação, contratação e SE 091 |
+| Regularização documental (`flavia`) | setor | jornada, documentos e regularização |
+| Débitos (`peterson`) | setor | IPTU, condomínio e certidões |
 | Investidor | investidor | somente os próprios imóveis |
 
-O isolamento é aplicado no banco. Esconder um botão na interface não é usado como controle de segurança.
+Os nomes entre crases são os valores internos gravados no banco; a interface mostra só o nome da função. O isolamento é aplicado no banco. Esconder um botão na interface não é usado como controle de segurança.
 
 ## 6. Validação obrigatória antes de dados reais
 
