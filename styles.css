@@ -337,3 +337,7 @@ main button.filter-chip { border-radius: 30px; padding: 7px 13px; font-size: 13p
 main button.filter-chip b { margin-left: 4px; color: #9a6a0c; }
 main button.filter-chip.active { background: #0B1D45; color: #F4CF72; border-color: #0B1D45; }
 main button.filter-chip.active b { color: #fff; }
+
+/* Status Lead / Investidor na ficha */
+.status-switch { display: grid; gap: 4px; padding: 12px 14px; margin: 4px 0 14px; border-radius: 12px; background: rgba(233,178,59,.10); border: 1px solid rgba(233,178,59,.35); }
+.status-switch select { max-width: 280px; font-weight: 700; }
