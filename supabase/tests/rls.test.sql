@@ -1,5 +1,5 @@
 begin;
-select plan(39);
+select plan(47);
 
 insert into auth.users (id, email, raw_user_meta_data) values
   ('00000000-0000-4000-8000-000000000001', 'admin@test.invalid', '{}'),
@@ -177,6 +177,37 @@ select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-0000000
 select public.set_journey_step('20000000-0000-4000-8000-000000000002', 'registro_concluido', true);
 reset role;
 select ok((select checked_at is not null from public.documents where property_id = '20000000-0000-4000-8000-000000000002' and code = 'rgi_registrado'), 'registro marca o RGI como registrado');
+
+-- Débitos (fase 6)
+select is((select count(*) from public.debts where property_id = '20000000-0000-4000-8000-000000000001' and status = 'triagem'), 2::bigint, 'imóvel novo entra na triagem de débitos');
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000004","role":"authenticated"}', true);
+select throws_ok(
+  $$update public.debts set status = 'aguardando_documentos' where property_id = '20000000-0000-4000-8000-000000000002' and kind = 'IPTU'$$,
+  'P0001', 'Informe o valor total do débito antes de sair da triagem.', 'triagem exige valor total');
+select throws_ok(
+  $$update public.debts set total_amount = 1000, investor_share = 300, caixa_share = 600 where property_id = '20000000-0000-4000-8000-000000000002' and kind = 'IPTU'$$,
+  'P0001', 'A parcela do investidor e a da CAIXA precisam somar o valor total.', 'parcelas precisam fechar o total');
+select throws_ok(
+  $$update public.debts set responsibility = 'CAIXA', total_amount = 500, investor_share = 100, caixa_share = 400 where property_id = '20000000-0000-4000-8000-000000000002' and kind = 'Condomínio'$$,
+  'P0001', 'Débito só da CAIXA não tem parcela do investidor.', 'débito da CAIXA sem parcela do investidor');
+update public.debts set total_amount = 1000, investor_share = 400, caixa_share = 600, status = 'aguardando_documentos', contact_name = 'Prefeitura (teste)'
+where property_id = '20000000-0000-4000-8000-000000000002' and kind = 'IPTU';
+update public.debts set status = 'pronto_envio' where property_id = '20000000-0000-4000-8000-000000000002' and kind = 'IPTU';
+update public.debts set status = 'enviado_caixa' where property_id = '20000000-0000-4000-8000-000000000002' and kind = 'IPTU';
+select ok((select sent_at is not null from public.debts where property_id = '20000000-0000-4000-8000-000000000002' and kind = 'IPTU'), 'envio à CAIXA grava a data');
+select throws_ok(
+  $$update public.debts set status = 'concluido' where property_id = '20000000-0000-4000-8000-000000000002' and kind = 'IPTU'$$,
+  'P0001', 'Confirme a certidão antes de concluir a tratativa.', 'conclusão exige certidão');
+update public.debts set payment_confirmed = true, certificate_confirmed = true, status = 'concluido'
+where property_id = '20000000-0000-4000-8000-000000000002' and kind = 'IPTU';
+select ok((select concluded_at is not null from public.debts where property_id = '20000000-0000-4000-8000-000000000002' and kind = 'IPTU'), 'tratativa concluída grava a data');
+update public.debts set total_amount = 800, investor_share = 0, caixa_share = 800, status = 'pronto_envio'
+where property_id = '20000000-0000-4000-8000-000000000001' and kind = 'Condomínio';
+select throws_ok(
+  $$update public.debts set status = 'enviado_caixa' where property_id = '20000000-0000-4000-8000-000000000001' and kind = 'Condomínio'$$,
+  'P0001', 'O envio à CAIXA libera depois do pagamento do lance (à vista), do contrato assinado (financiado) ou da minuta assinada (FGTS).', 'envio só depois da etapa de compra');
+reset role;
 
 select * from finish();
 rollback;

@@ -60,6 +60,7 @@ import {
   currentStep,
   itbiOverdue,
   requirementOverdue,
+  DEBT_STATUSES,
 } from './domain.js';
 
 const SECTOR_NAMES = { geral: 'Administrador', credito: 'Crédito e contratação', regularizacao: 'Regularização documental', debitos: 'Débitos' };
@@ -403,8 +404,10 @@ function myDemands() {
     }
   }
   if ([ROLE.ADMIN, ROLE.PETERSON].includes(role)) {
-    for (const property of state.properties.filter(item => debtsReleased(state, item) && !propertyDebtsComplete(item))) {
-      items.push({ tone: 'debitos', title: `Tratar débitos · ${property.name}`, detail: 'IPTU e condomínio aguardando conclusão', action: 'select-property', id: property.id });
+    for (const debt of state.debts.filter(item => ['triagem', 'pronto_envio'].includes(item.status ?? 'triagem'))) {
+      const property = state.properties.find(item => item.id === debt.property_id);
+      if (!property || (debt.status === 'pronto_envio' && !debtsReleased(state, property))) continue;
+      items.push({ tone: 'debitos', title: `${debt.status === 'pronto_envio' ? 'Enviar à CAIXA' : 'Fazer a triagem'} · ${debt.kind} · ${property.name}`, detail: debt.status === 'pronto_envio' ? `Parcela da CAIXA ${money(debt.caixa_share)}` : 'Levantar valor, responsabilidade e contato', action: 'select-property', id: property.id });
     }
   }
   if (role === ROLE.ADMIN) {
@@ -441,12 +444,12 @@ function homeMetrics() {
       + kpi('IPTU a atualizar', at('iptu_atualizado'), `${registered.length} registros concluídos`);
   }
   if (role === ROLE.PETERSON) {
-    const inQueue = properties.filter(item => debtsReleased(state, item) && !propertyDebtsComplete(item));
-    const waiting = properties.filter(item => !debtsReleased(state, item) && !propertyDebtsComplete(item));
-    return kpi('Na fila', inQueue.length, `${waiting.length} aguardando liberação da etapa anterior`, true)
-      + kpi('Com parcela CAIXA', state.debts.filter(item => ['CAIXA', 'Compartilhada'].includes(item.responsibility) && !debtIsComplete(item)).length, 'IPTU ou condomínio')
-      + kpi('Débitos concluídos', properties.filter(propertyDebtsComplete).length, 'imóveis')
-      + kpi('Imóveis visíveis', properties.length);
+    const by = status => state.debts.filter(item => (item.status ?? 'triagem') === status);
+    const caixaTotal = list => money(list.reduce((sum, item) => sum + Number(item.caixa_share || 0), 0));
+    return kpi('Aguardando triagem', by('triagem').length, 'IPTU e condomínio', true)
+      + kpi('Aguardando documentos', by('aguardando_documentos').length)
+      + kpi('Prontos para envio', by('pronto_envio').length, `${caixaTotal(by('pronto_envio'))} da CAIXA`)
+      + kpi('Enviados à CAIXA', by('enviado_caixa').length, `${by('concluido').length} concluídos`);
   }
   const forecast = registered.filter(item => !billingComplete(state, item)).reduce((sum, item) => sum + commission(item), 0);
   return kpi('Imóveis negociados', properties.length, `${properties.filter(item => !processComplete(state, item)).length} em andamento`, true)
@@ -922,6 +925,7 @@ function renderPropertyWorkspace() {
   else if (page !== 'Débitos') details += renderPayment(property);
   if (page !== 'Débitos') details += renderJourney(property) + renderDocuments(property) + renderRequirements(property);
   if (page !== 'Documentação' && page !== 'Imóveis') details += propertyAttachments(property, ['proposta', 'boleto'], 'Proposta e boleto') + renderDebts(property);
+  if (page === 'Débitos') details = renderDebtBoard() + details;
   else details += propertyAttachments(property, ['proposta', 'boleto', 'rgi', 'iptu'], 'Arquivos do imóvel');
   return details;
 }
@@ -1024,16 +1028,54 @@ function renderRegularizationQueue() {
   return `<section class="card"><h3>Fila da regularização</h3><div class="queue">${columns}</div></section>`;
 }
 
+const DEBT_LABEL = Object.fromEntries(DEBT_STATUSES);
+
+function debtPill(debt) {
+  const status = debt.status ?? (debtIsComplete(debt) ? 'concluido' : 'triagem');
+  const tone = status === 'concluido' ? 'ok' : status === 'enviado_caixa' ? 'info' : 'warning';
+  return `<span class="pill ${tone}">${escapeHtml(DEBT_LABEL[status] ?? status)}</span>`;
+}
+
+function renderDebtBoard() {
+  const columns = DEBT_STATUSES.map(([status, label]) => {
+    const items = state.debts.filter(debt => (debt.status ?? 'triagem') === status);
+    const cards = items.map(debt => {
+      const property = state.properties.find(item => item.id === debt.property_id);
+      if (!property) return '';
+      const detail = debt.caixa_share > 0 ? `CAIXA ${money(debt.caixa_share)}` : debt.total_amount != null ? money(debt.total_amount) : 'valor a levantar';
+      return `<button type="button" class="queue-item ${property.id === selectedPropertyId ? 'active' : ''}" data-action="select-property" data-property-id="${property.id}"><b>${escapeHtml(property.name)}</b><br><small class="muted">${escapeHtml(debt.kind)} · ${escapeHtml(detail)}</small></button>`;
+    }).join('');
+    return `<div class="queue-col"><h4>${escapeHtml(label)} <span class="count">${items.length}</span></h4>${cards || '<p class="muted">Nada aqui.</p>'}</div>`;
+  }).join('');
+  return `<section class="card"><h3>Painel de débitos</h3><div class="queue">${columns}</div><p class="muted">Todo imóvel negociado entra aqui sozinho, com IPTU e condomínio em triagem.</p></section>`;
+}
+
 function renderDebts(property) {
   const released = debtsReleased(state, property);
   const debts = state.debts.filter(item => item.property_id === property.id);
   const allowed = [ROLE.ADMIN, ROLE.PETERSON].includes(profile.app_role);
-  return `<section class="card"><div class="row between"><h3>Tratativas de débitos paralelas</h3><span class="pill ${released ? 'ok' : 'warning'}">${released ? 'Liberadas' : 'Aguardando gatilho'}</span></div>${debts.map(debt => {
-    const complete = debtIsComplete(debt);
-    if (profile.app_role === ROLE.INVESTOR) return `<div class="debt-row"><b>${escapeHtml(debt.kind)}</b><p class="${complete ? 'ok' : 'warn'}">${complete ? 'Tratativa concluída' : 'Em acompanhamento'}</p></div>`;
-    const disabled = !released || !allowed;
-    const needsPayment = ['CAIXA', 'Compartilhada'].includes(debt.responsibility);
-    return `<div class="card subtle"><div class="row between"><b>${escapeHtml(debt.kind)}</b><span class="pill ${complete ? 'ok' : 'warning'}">${complete ? 'Concluída' : 'Pendente'}</span></div><label>Responsabilidade</label><select data-action="debt-responsibility" data-debt-id="${debt.id}" ${disabled ? 'disabled' : ''}>${DEBT_RESPONSIBILITIES.map(value => `<option ${value === debt.responsibility ? 'selected' : ''}>${escapeHtml(value)}</option>`).join('')}</select>${needsPayment ? `<label class="checkbox"><input type="checkbox" data-action="debt-flag" data-debt-id="${debt.id}" data-field="payment_confirmed" ${debt.payment_confirmed ? 'checked' : ''} ${disabled ? 'disabled' : ''}> Pagamento CAIXA confirmado</label>` : ''}<label class="checkbox"><input type="checkbox" data-action="debt-flag" data-debt-id="${debt.id}" data-field="certificate_confirmed" ${debt.certificate_confirmed ? 'checked' : ''} ${disabled ? 'disabled' : ''}> ${['CAIXA', 'Sem débitos'].includes(debt.responsibility) ? 'Certidão negativa confirmada' : 'Certidão atualizada com saldo do arrematante'}</label></div>`;
+  const dis = allowed ? '' : 'disabled';
+  const sendHint = { 'À vista': 'o pagamento do lance', Financiado: 'o contrato assinado', FGTS: 'a minuta CAIXA assinada' }[property.purchase_mode];
+  return `<section class="card"><div class="row between"><h3>Débitos do imóvel</h3><span class="pill ${released ? 'ok' : 'warning'}">${released ? 'Envio à CAIXA liberado' : `Envio à CAIXA libera após ${sendHint}`}</span></div>${debts.map(debt => {
+    if (profile.app_role === ROLE.INVESTOR) return `<div class="debt-row row between"><b>${escapeHtml(debt.kind)}</b>${debtPill(debt)}</div>`;
+    const status = debt.status ?? 'triagem';
+    const hasCaixa = Number(debt.caixa_share) > 0;
+    const field = (name, label, type = 'number', extra = '') => `<div><label>${label}</label><input name="${name}" type="${type}" ${type === 'number' ? 'min="0" step="0.01"' : ''} value="${escapeHtml(debt[name] ?? '')}" ${extra} ${dis}></div>`;
+    const options = DEBT_STATUSES.map(([value, label]) => `<option value="${value}" ${value === status ? 'selected' : ''}>${escapeHtml(label)}</option>`).join('');
+    return `<form class="card subtle debt-card" data-form="debt" data-debt-id="${debt.id}">
+      <div class="row between"><h4>${escapeHtml(debt.kind)}</h4><div class="row">${debtPill(debt)}<select data-action="debt-status" data-debt-id="${debt.id}" aria-label="Status da tratativa de ${escapeHtml(debt.kind)}" ${dis}>${options}</select></div></div>
+      <div class="field-grid">
+        <div><label>Responsabilidade</label><select name="responsibility" ${dis}>${DEBT_RESPONSIBILITIES.map(value => `<option ${value === debt.responsibility ? 'selected' : ''}>${escapeHtml(value)}</option>`).join('')}</select></div>
+        ${field('total_amount', 'Valor total')}${field('investor_share', 'Parcela do investidor')}${field('caixa_share', 'Parcela da CAIXA')}
+        ${field('reference_period', 'Período', 'text', 'maxlength="60" placeholder="Ex.: 2024 a 2026"')}
+        ${field('contact_name', debt.kind === 'IPTU' ? 'Prefeitura / setor' : 'Administradora ou síndico', 'text', 'maxlength="120"')}
+        ${field('contact_phone', 'Telefone', 'tel', 'maxlength="30"')}${field('contact_email', 'E-mail', 'email', 'maxlength="160"')}
+      </div>
+      <label class="checkbox"><input type="checkbox" name="certificate_confirmed" ${debt.certificate_confirmed ? 'checked' : ''} ${dis}> ${['CAIXA', 'Sem débitos'].includes(debt.responsibility) ? 'Certidão negativa confirmada' : 'Certidão atualizada com saldo do arrematante'}</label>
+      ${hasCaixa ? `<label class="checkbox"><input type="checkbox" name="payment_confirmed" ${debt.payment_confirmed ? 'checked' : ''} ${dis || (debt.sent_at ? '' : 'disabled')}> Pagamento da CAIXA confirmado${debt.sent_at ? '' : ' (libera depois do envio)'}</label>` : ''}
+      <p class="muted">${debt.sent_at ? `Enviado à CAIXA em ${formatDate(debt.sent_at)}. ` : ''}${debt.concluded_at ? `Concluído em ${formatDate(debt.concluded_at)}.` : hasCaixa ? 'Com parcela da CAIXA, conclui depois do envio, do pagamento e da certidão.' : 'Sem parcela da CAIXA, conclui com a certidão.'}</p>
+      ${allowed ? '<div class="actions"><button type="submit">Salvar débito</button></div>' : ''}
+    </form>`;
   }).join('')}</section>`;
 }
 
@@ -1235,10 +1277,9 @@ document.addEventListener('change', async event => {
     render();
   } else if (action === 'toggle-document') {
     await run(() => store.toggleDocument(target.dataset.propertyId, target.dataset.code, target.dataset.checked === 'true'), 'Documento atualizado.');
-  } else if (action === 'debt-responsibility') {
-    await run(() => store.updateDebt(target.dataset.debtId, { responsibility: target.value }), 'Responsabilidade atualizada.');
-  } else if (action === 'debt-flag') {
-    await run(() => store.updateDebt(target.dataset.debtId, { [target.dataset.field]: target.checked }), 'Tratativa atualizada.');
+  } else if (action === 'debt-status') {
+    await run(() => store.updateDebt(target.dataset.debtId, { status: target.value }), `Tratativa: ${DEBT_LABEL[target.value] ?? target.value}.`);
+    if (state.debts.find(item => item.id === target.dataset.debtId)?.status !== target.value) render();
   } else if (action === 'credit-field') {
     const value = target.type === 'number' ? (target.value === '' ? null : Number(target.value)) : (target.type === 'date' && !target.value ? null : target.value);
     await run(() => store.updateCreditCase(currentCreditCase().investor_id, { [target.dataset.key]: value }));
@@ -1380,6 +1421,27 @@ document.addEventListener('submit', async event => {
     }), 'Pagamento atualizado.');
   } else if (kind === 'add-requirement') {
     await run(() => store.addRequirement(data.get('property_id'), data.get('description'), data.get('due_at') || null), 'Exigência adicionada.');
+  } else if (kind === 'debt') {
+    const amount = key => (data.get(key) === '' || data.get(key) === null ? null : Number(data.get(key)));
+    const text = key => (data.get(key) ?? '').trim() || null;
+    const changes = {
+      responsibility: data.get('responsibility'),
+      total_amount: amount('total_amount'), investor_share: amount('investor_share'), caixa_share: amount('caixa_share'),
+      reference_period: text('reference_period'), contact_name: text('contact_name'), contact_phone: text('contact_phone'), contact_email: text('contact_email'),
+      certificate_confirmed: data.get('certificate_confirmed') === 'on',
+    };
+    if (form.querySelector('[name=payment_confirmed]')) changes.payment_confirmed = data.get('payment_confirmed') === 'on';
+    const current = state.debts.find(item => item.id === form.dataset.debtId);
+    if (current && current.responsibility !== changes.responsibility) Object.assign(changes, { payment_confirmed: false, certificate_confirmed: false });
+    // Com valor total e uma das parcelas, a outra é calculada.
+    if (changes.total_amount !== null) {
+      if (changes.responsibility === 'CAIXA') { changes.caixa_share = changes.total_amount; changes.investor_share = 0; }
+      else if (changes.responsibility === 'Arrematante') { changes.investor_share = changes.total_amount; changes.caixa_share = 0; }
+      else if (changes.investor_share !== null && changes.caixa_share === null) changes.caixa_share = Math.round((changes.total_amount - changes.investor_share) * 100) / 100;
+      else if (changes.caixa_share !== null && changes.investor_share === null) changes.investor_share = Math.round((changes.total_amount - changes.caixa_share) * 100) / 100;
+    }
+    if (changes.responsibility === 'Sem débitos') Object.assign(changes, { total_amount: 0, investor_share: 0, caixa_share: 0 });
+    await run(() => store.updateDebt(form.dataset.debtId, changes), 'Débito atualizado.');
   } else if (kind === 'property-regularization') {
     const textOrNull = key => (data.get(key) ?? '').trim() || null;
     await run(() => store.setPropertyRegularization(form.dataset.propertyId, {

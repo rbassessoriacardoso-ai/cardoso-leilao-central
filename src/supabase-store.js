@@ -246,8 +246,7 @@ export class SupabaseStore {
   }
 
   async updateDebt(debtId, changes) {
-    const payload = 'responsibility' in changes ? { ...changes, payment_confirmed: false, certificate_confirmed: false } : changes;
-    const { error } = await this.client.from('debts').update(payload).eq('id', debtId);
+    const { error } = await this.client.from('debts').update(changes).eq('id', debtId);
     if (error) throw new Error(error.message);
   }
 

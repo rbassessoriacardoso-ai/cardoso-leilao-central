@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   BILLING_STEPS,
   addDays,
+  debtChangeError,
   currentStep,
   itbiOverdue,
   requirementOverdue,
@@ -165,4 +166,16 @@ test('ITBI vencido e etapa atual da regularização', () => {
   const property = { id: 'p1', purchase_mode: 'À vista' };
   const state = { journeySteps: ['proposta_feita', 'lance_pago'].map(code => ({ property_id: 'p1', step_code: code, completed_at: 'x' })) };
   assert.equal(currentStep(state, property).code, 'itbi');
+});
+
+test('regras da tratativa de débitos', () => {
+  const base = { status: 'triagem', responsibility: 'Compartilhada', certificate_confirmed: false, payment_confirmed: false };
+  assert.match(debtChangeError(base, { ...base, status: 'aguardando_documentos' }, true), /valor total/);
+  assert.match(debtChangeError(base, { ...base, total_amount: 100, investor_share: 30, caixa_share: 60 }, true), /somar/);
+  const ready = { ...base, status: 'pronto_envio', total_amount: 100, investor_share: 40, caixa_share: 60 };
+  assert.match(debtChangeError(ready, { ...ready, status: 'enviado_caixa' }, false), /libera/);
+  assert.equal(debtChangeError(ready, { ...ready, status: 'enviado_caixa' }, true), null);
+  assert.match(debtChangeError(ready, { ...ready, payment_confirmed: true }, true), /Envie/);
+  assert.equal(debtIsComplete({ status: 'concluido' }), true);
+  assert.equal(debtIsComplete({ status: 'enviado_caixa', certificate_confirmed: true, payment_confirmed: true }), false);
 });
