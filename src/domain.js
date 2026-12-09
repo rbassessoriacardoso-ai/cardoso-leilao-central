@@ -91,10 +91,11 @@ export const SECTOR = Object.freeze({
 
 const step = (code, label, sector) => Object.freeze({ code, label, sector });
 
+// Mesmo modelo da função public.journey_template no banco.
 export const FLOWS = Object.freeze({
   'À vista': Object.freeze([
     step('proposta_feita', 'Proposta feita', SECTOR.GENERAL),
-    step('lance_pago', 'Lance pago', SECTOR.GENERAL),
+    step('lance_pago', 'Boleto pago', SECTOR.GENERAL),
     step('itbi', 'ITBI', SECTOR.REGULARIZATION),
     step('escritura', 'Escritura', SECTOR.REGULARIZATION),
     step('entrada_registro', 'Entrada no registro', SECTOR.REGULARIZATION),
@@ -102,11 +103,10 @@ export const FLOWS = Object.freeze({
   ]),
   FGTS: Object.freeze([
     step('proposta_feita', 'Proposta feita', SECTOR.GENERAL),
-    step('lance_pago', 'Lance pago', SECTOR.GENERAL),
-    step('formulario_caixa', 'Formulário CAIXA', SECTOR.CREDIT),
-    step('conformidade_caixa', 'Conformidade CAIXA', SECTOR.CREDIT),
-    step('minuta_gerada', 'Minuta gerada', SECTOR.CREDIT),
-    step('minuta_assinada', 'Minuta assinada', SECTOR.CREDIT),
+    step('lance_pago', 'Boleto de 5% ou recursos próprios pago', SECTOR.GENERAL),
+    step('fgts_controle', 'Controle do FGTS', SECTOR.CREDIT),
+    step('minuta_gerada', 'Minuta CAIXA gerada', SECTOR.CREDIT),
+    step('minuta_assinada', 'Minuta CAIXA assinada', SECTOR.CREDIT),
     step('itbi', 'ITBI', SECTOR.REGULARIZATION),
     step('escritura', 'Escritura', SECTOR.REGULARIZATION),
     step('entrada_registro', 'Entrada no registro', SECTOR.REGULARIZATION),
@@ -114,16 +114,46 @@ export const FLOWS = Object.freeze({
   ]),
   Financiado: Object.freeze([
     step('proposta_feita', 'Proposta feita', SECTOR.GENERAL),
-    step('lance_pago', 'Lance pago', SECTOR.GENERAL),
+    step('lance_pago', 'Boleto inicial (5%) pago', SECTOR.GENERAL),
+    step('formularios_assinados', 'Formulários CAIXA gerados e assinados', SECTOR.CREDIT),
     step('envio_documentos', 'Envio de documentos', SECTOR.CREDIT),
     step('conformidade_caixa', 'Conformidade CAIXA', SECTOR.CREDIT),
     step('contrato_gerado', 'Contrato gerado', SECTOR.CREDIT),
     step('contrato_assinado', 'Contrato assinado', SECTOR.CREDIT),
     step('itbi', 'ITBI', SECTOR.REGULARIZATION),
-    step('entrada_registro', 'Entrada no registro', SECTOR.REGULARIZATION),
+    step('entrada_registro', 'Entrada do contrato no registro', SECTOR.REGULARIZATION),
     step('registro_concluido', 'Registro concluído', SECTOR.REGULARIZATION),
   ]),
 });
+
+// Status de crédito da especificação, na ordem do atendimento.
+export const CREDIT_STATUSES = Object.freeze(['Solicitado', 'Aguardando documentos', 'Documentos recebidos', 'Em análise', 'Com pendências', 'Aprovado', 'Reprovado']);
+export const CREDIT_OPEN_STATUSES = Object.freeze(CREDIT_STATUSES.filter(status => !['Aprovado', 'Reprovado'].includes(status)));
+// Sugestão de validade ao aprovar, até o Ronaldo confirmar o prazo real.
+export const CREDIT_DEFAULT_VALIDITY_DAYS = 90;
+export const INITIAL_BOLETO_RATE = 0.05;
+
+const todayInSaoPaulo = (now = new Date()) => now.toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+
+export function creditIsValid(credit, now = new Date()) {
+  return credit?.status === 'Aprovado' && (!credit.validity || String(credit.validity).slice(0, 10) >= todayInSaoPaulo(now));
+}
+
+export function creditExpired(credit, now = new Date()) {
+  return credit?.status === 'Aprovado' && Boolean(credit.validity) && String(credit.validity).slice(0, 10) < todayInSaoPaulo(now);
+}
+
+export function addDays(dateText, days) {
+  const date = new Date(`${dateText}T12:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+export function boletoOverdue(property, now = new Date()) {
+  return Boolean(property?.boleto_due_at && !property.boleto_paid_at && String(property.boleto_due_at) < todayInSaoPaulo(now));
+}
+
+export { todayInSaoPaulo };
 
 export const INITIAL_DOCUMENTS = Object.freeze([
   { code: 'proposta_caixa', label: 'Proposta CAIXA', sector: SECTOR.GENERAL },

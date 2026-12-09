@@ -46,7 +46,25 @@ import {
   progressFor,
   requiredCreditDocuments,
   se091DocumentsReady,
+  CREDIT_STATUSES,
+  CREDIT_OPEN_STATUSES,
+  CREDIT_DEFAULT_VALIDITY_DAYS,
+  INITIAL_BOLETO_RATE,
+  addDays,
+  boletoOverdue,
+  creditExpired,
+  creditIsValid,
+  todayInSaoPaulo,
 } from './domain.js';
+
+const CREDIT_COLLECTING = ['Solicitado', 'Aguardando documentos', 'Com pendências'];
+
+function creditBadge(credit) {
+  if (!credit) return '<span class="tag tag-wait">Sem análise</span>';
+  if (creditExpired(credit)) return `<span class="tag tag-bad">Aprovação vencida em ${formatDate(credit.validity)}</span>`;
+  if (credit.status === 'Aprovado') return `<span class="tag tag-ok">Aprovado${Number(credit.approved_limit) ? ` · ${money(credit.approved_limit)}` : ''}${credit.validity ? ` · válido até ${formatDate(credit.validity)}` : ''}</span>`;
+  return `<span class="tag ${credit.status === 'Reprovado' ? 'tag-bad' : 'tag-wait'}">${escapeHtml(credit.status)}</span>`;
+}
 
 const $ = id => document.getElementById(id);
 
@@ -269,6 +287,15 @@ function stepBlocked(property, index) {
   return profile.app_role === ROLE.INVESTOR || !canManageSector(profile.app_role, item.sector) || !nextStepAvailable(state, property, index) || (index === 1 && !initialReady) || (item.code === 'registro_concluido' && openRequirement);
 }
 
+function stepBlockReason(property, index) {
+  const item = flowFor(property)[index];
+  if (!item || completedStepCodes(state, property.id).has(item.code) || !nextStepAvailable(state, property, index)) return '';
+  if (item.code === 'proposta_feita' && property.purchase_mode === 'Financiado' && !creditIsValid(creditOf(property.investor_id))) return 'Precisa de crédito aprovado e dentro da validade.';
+  if (index === 1 && !INITIAL_DOCUMENTS.every(document => isDocumentChecked(state, property.id, document.code))) return 'Confirme os documentos iniciais no checklist.';
+  if (item.code === 'lance_pago' && !property.boleto_paid_at) return 'Registre a data de pagamento do boleto.';
+  return '';
+}
+
 function kanbanCard(property) {
   const info = phaseOf(property);
   const progress = progressFor(state, property);
@@ -355,8 +382,8 @@ function myDemands() {
     }
   }
   if ([ROLE.ADMIN, ROLE.CREDIT].includes(role)) {
-    for (const credit of state.creditCases.filter(item => ['Coleta', 'Em análise'].includes(item.status))) {
-      items.push({ tone: 'credito', title: `${credit.status === 'Coleta' ? 'Coletar dados de crédito' : 'Analisar crédito'} · ${investorName(credit.investor_id)}`, detail: `Status: ${credit.status}`, action: 'select-investor', id: credit.investor_id });
+    for (const credit of state.creditCases.filter(item => CREDIT_OPEN_STATUSES.includes(item.status))) {
+      items.push({ tone: 'credito', title: `${CREDIT_COLLECTING.includes(credit.status) ? 'Coletar dados de crédito' : 'Analisar crédito'} · ${investorName(credit.investor_id)}`, detail: `Status: ${credit.status}`, action: 'select-investor', id: credit.investor_id });
     }
     for (const property of state.properties.filter(se091Pending)) {
       items.push({ tone: 'credito', title: `Enviar SE 091 · ${property.name}`, detail: 'Registro concluído, falta a baixa da garantia', page: 'SE 091' });
@@ -388,7 +415,7 @@ function homeMetrics() {
   const refused = state.creditCases.filter(item => item.status === 'Reprovado').length;
   const commission = property => Number(property.sale_value) * Number(property.commission_rate) / 100;
   if (role === ROLE.CREDIT) {
-    return kpi('Em coleta', state.creditCases.filter(item => item.status === 'Coleta').length, 'clientes juntando documentos', true)
+    return kpi('Em coleta', state.creditCases.filter(item => CREDIT_COLLECTING.includes(item.status)).length, 'clientes juntando documentos', true)
       + kpi('Em análise', state.creditCases.filter(item => item.status === 'Em análise').length)
       + kpi('Créditos aprovados', approved, `${refused} reprovados`)
       + kpi('SE 091 pendentes', properties.filter(se091Pending).length, 'financiados já registrados');
@@ -421,7 +448,7 @@ function homeMetrics() {
 function teamNow() {
   const count = sector => state.properties.filter(item => phaseOf(item).step?.sector === sector).length;
   const rows = [
-    { tag: 'CR', title: `Crédito · ${count(SECTOR.CREDIT)} imóveis na etapa`, detail: `${state.creditCases.filter(item => ['Coleta', 'Em análise'].includes(item.status)).length} análises em aberto · ${state.properties.filter(se091Pending).length} SE 091 pendentes` },
+    { tag: 'CR', title: `Crédito · ${count(SECTOR.CREDIT)} imóveis na etapa`, detail: `${state.creditCases.filter(item => CREDIT_OPEN_STATUSES.includes(item.status)).length} análises em aberto · ${state.properties.filter(se091Pending).length} SE 091 pendentes` },
     { tag: 'RD', title: `Regularização · ${count(SECTOR.REGULARIZATION) + count(SECTOR.GENERAL)} em andamento`, detail: `${state.registryRequirements.filter(item => !item.resolved_at).length} exigências de cartório abertas` },
     { tag: 'DE', title: `Débitos · ${state.properties.filter(item => debtsReleased(state, item) && !propertyDebtsComplete(item)).length} na fila`, detail: `${state.properties.filter(propertyDebtsComplete).length} imóveis com débitos concluídos` },
     { tag: 'FI', title: `Financeiro · ${state.properties.filter(billingPending).length} aptos a faturar`, detail: `${state.properties.filter(item => billingComplete(state, item)).length} já faturados` },
@@ -605,12 +632,13 @@ function personForm(person) {
 function propertyForm(person) {
   if (profile.app_role !== ROLE.ADMIN) return '';
   if (!person.cpf) return '<div class="card empty">Informe o CPF do cliente em Dados pessoais para vincular um imóvel.</div>';
+  const financedAllowed = creditIsValid(creditOf(person.id));
   return `<details class="card" ${state.properties.some(item => item.investor_id === person.id) ? '' : 'open'}><summary><b>＋ Vincular imóvel (proposta)</b> <small class="muted">depois anexe proposta e boleto em Documentos do cliente</small></summary>
     <form data-form="add-property"><input type="hidden" name="investor_id" value="${person.id}">
       <div class="field-grid">
         <div><label>Identificação</label><input name="name" required minlength="3" maxlength="200" placeholder="Ex.: Apto 304 · Ed. Guanabara"></div>
         <div><label>Código CAIXA</label><input name="caixa_property_ref" maxlength="40"></div>
-        <div><label>Modalidade efetiva</label><select name="purchase_mode">${Object.keys(FLOWS).map(mode => `<option>${escapeHtml(mode)}</option>`).join('')}</select></div>
+        <div><label>Modalidade efetiva</label><select name="purchase_mode">${Object.keys(FLOWS).map(mode => `<option ${mode === 'Financiado' && !financedAllowed ? 'disabled' : ''}>${escapeHtml(mode)}${mode === 'Financiado' && !financedAllowed ? ' (precisa de crédito aprovado)' : ''}</option>`).join('')}</select>${financedAllowed ? '' : '<small class="muted">Financiado só libera com crédito aprovado e dentro da validade.</small>'}</div>
         <div><label>Valor da aquisição</label><input name="sale_value" type="number" min="1" step="0.01" required></div>
         <div><label>Comissão (%)</label><input name="commission_rate" type="number" min="0" max="100" step="0.01" value="5" required></div>
         <div><label>Tipo</label><input name="property_type" maxlength="40" placeholder="Apartamento, casa…"></div>
@@ -635,7 +663,7 @@ function renderInvestorFile() {
   const owned = state.properties.filter(item => item.investor_id === person.id);
   const canCredit = canEditPeople();
   const creditBox = `<section class="card"><h3>Crédito</h3>${credit
-    ? `<p><span class="tag ${credit.status === 'Aprovado' ? 'tag-ok' : credit.status === 'Reprovado' ? 'tag-bad' : 'tag-wait'}">${escapeHtml(credit.status)}</span>${Number(credit.approved_limit) ? ` · ${money(credit.approved_limit)}` : ''}${credit.validity ? ` · válido até ${formatDate(credit.validity)}` : ''}</p>${canCredit ? `<button type="button" class="alt" data-action="select-investor" data-investor-id="${person.id}">Abrir análise de crédito</button>` : ''}`
+    ? `<p>${creditBadge(credit)}</p>${credit.status === 'Reprovado' && credit.rejection_reason ? `<p class="muted">Motivo: ${escapeHtml(credit.rejection_reason)}</p>` : ''}${creditExpired(credit) ? '<p class="warn">Renove a análise antes de vincular um novo imóvel financiado.</p>' : ''}${canCredit ? `<button type="button" class="alt" data-action="select-investor" data-investor-id="${person.id}">Abrir análise de crédito</button>` : ''}`
     : `<p class="muted">Nenhuma análise aberta.</p>${canCredit ? `<button type="button" class="alt" data-action="request-credit" data-investor-id="${person.id}">Pedir análise de crédito</button>` : ''}`}</section>`;
   const properties = owned.map(property => `<article class="card property-row">
       <div class="row between"><div><span class="pill">${escapeHtml(property.purchase_mode)}</span><h3>${escapeHtml(property.name)}</h3><small>${[property.caixa_property_ref && `Código CAIXA ${property.caixa_property_ref}`, [property.city, property.state].filter(Boolean).join('/'), money(property.sale_value)].filter(Boolean).map(escapeHtml).join(' · ')}</small></div><button type="button" class="alt" data-action="select-property" data-property-id="${property.id}">Abrir processo</button></div>
@@ -874,10 +902,35 @@ function renderPropertyWorkspace() {
     return `${investorPropertyTabs()}${renderInvestorTimeline(property)}${clientDocumentsCard()}${renderDocuments(property)}${renderRequirements(property)}${renderDebts(property)}`;
   }
   let details = `${propertySelector()}${renderPropertySummary(property)}`;
+  if (page !== 'Débitos') details += renderPayment(property);
   if (page !== 'Débitos') details += renderJourney(property) + renderDocuments(property) + renderRequirements(property);
   if (page !== 'Documentação' && page !== 'Imóveis') details += propertyAttachments(property, ['proposta', 'boleto'], 'Proposta e boleto') + renderDebts(property);
   else details += propertyAttachments(property, ['proposta', 'boleto', 'rgi', 'iptu'], 'Arquivos do imóvel');
   return details;
+}
+
+function renderPayment(property) {
+  const editable = [ROLE.ADMIN, ROLE.CREDIT, ROLE.FLAVIA].includes(profile.app_role);
+  const dis = editable ? '' : 'disabled';
+  const financed = property.purchase_mode === 'Financiado';
+  const fgts = property.purchase_mode === 'FGTS';
+  const suggested = Math.round(Number(property.sale_value || 0) * INITIAL_BOLETO_RATE * 100) / 100;
+  const paid = Boolean(property.boleto_paid_at);
+  const overdue = boletoOverdue(property);
+  const title = financed ? 'Boleto inicial (5%)' : fgts ? 'Boleto inicial e recursos' : 'Boleto';
+  const status = paid ? `<span class="pill ok">Pago em ${formatDate(property.boleto_paid_at)}</span>` : overdue ? '<span class="pill danger">Vencido</span>' : property.boleto_due_at ? `<span class="pill warning">Vence em ${formatDate(property.boleto_due_at)}</span>` : '<span class="pill warning">Não emitido</span>';
+  const input = (name, label, type, extra = '') => `<div><label>${label}</label><input name="${name}" type="${type}" ${type === 'number' ? 'min="0" step="0.01"' : ''} value="${escapeHtml(property[name] ?? '')}" ${extra} ${dis}></div>`;
+  return `<section class="card"><div class="row between"><h3>${title}</h3>${status}</div>
+    <form data-form="property-payment" data-property-id="${property.id}"><div class="field-grid">
+      ${input('boleto_value', `Valor do boleto${financed || fgts ? ` <small class="muted">(5% = ${money(suggested)})</small>` : ''}`, 'number', `placeholder="${suggested}"`)}
+      ${input('boleto_issued_at', 'Emitido em', 'date')}
+      ${input('boleto_due_at', 'Vencimento', 'date')}
+      ${input('boleto_paid_at', 'Pago em', 'date')}
+      ${fgts ? `${input('fgts_value', 'Valor do FGTS', 'number')}${input('own_funds_value', 'Recursos próprios', 'number')}` : ''}
+    </div>${fgts ? `<p class="muted">FGTS + recursos próprios: ${money(Number(property.fgts_value || 0) + Number(property.own_funds_value || 0))} de ${money(property.sale_value)}. O boleto de 5% sai dos recursos próprios.</p>` : ''}
+    ${overdue ? '<p class="warn">O boleto passou do vencimento sem pagamento registrado.</p>' : ''}
+    <p class="muted">A etapa "${escapeHtml(flowFor(property).find(step => step.code === 'lance_pago')?.label ?? 'Boleto pago')}" só pode ser concluída depois que a data de pagamento for registrada aqui.</p>
+    ${editable ? '<div class="actions"><button type="submit">Salvar pagamento</button></div>' : ''}</form></section>`;
 }
 
 function renderPropertySummary(property) {
@@ -889,8 +942,9 @@ function renderJourney(property) {
   const completed = completedStepCodes(state, property.id);
   const rows = flowFor(property).map((item, index) => {
     const done = completed.has(item.code);
-    const blocked = stepBlocked(property, index);
-    return `<div class="journey-step ${done ? 'complete' : ''}"><span class="journey-number">${index + 1}</span><div><b>${escapeHtml(item.label)}</b><br><small>${escapeHtml(item.sector)}</small></div><button type="button" class="${done ? 'alt' : ''}" data-action="toggle-step" data-property-id="${property.id}" data-step-code="${item.code}" data-complete="${done}" ${blocked ? 'disabled' : ''}>${done ? 'Reabrir' : 'Concluir'}</button></div>`;
+    const blocked = stepBlocked(property, index) || Boolean(stepBlockReason(property, index));
+    const reason = stepBlockReason(property, index);
+    return `<div class="journey-step ${done ? 'complete' : ''}"><span class="journey-number">${index + 1}</span><div><b>${escapeHtml(item.label)}</b><br><small>${escapeHtml(item.sector)}</small>${reason ? `<br><small class="warn">${escapeHtml(reason)}</small>` : ''}</div><button type="button" class="${done ? 'alt' : ''}" data-action="toggle-step" data-property-id="${property.id}" data-step-code="${item.code}" data-complete="${done}" ${blocked ? 'disabled' : ''}>${done ? 'Reabrir' : 'Concluir'}</button></div>`;
   }).join('');
   return `<section class="card"><h3>Jornada de aquisição</h3><div class="journey">${rows}</div><p class="muted">A sequência, as dependências e os setores responsáveis são validados também no banco real.</p></section>`;
 }
@@ -927,7 +981,7 @@ function currentCreditCase() {
   const investorId = selectedInvestorId ?? state.investors[0]?.id;
   return state.creditCases.find(item => item.investor_id === investorId) ?? {
     investor_id: investorId, email: '', phone: '', profession: '', income: '', pis: '', married: false,
-    job: 'CLT', spouse_job: 'CLT', ir: false, spouse_ir: false, status: 'Coleta', approved_limit: 0, validity: '',
+    job: 'CLT', spouse_job: 'CLT', ir: false, spouse_ir: false, status: 'Aguardando documentos', approved_limit: 0, validity: '', requested_amount: null, rejection_reason: '', notes: '',
   };
 }
 
@@ -940,7 +994,7 @@ function renderCredit() {
   const selector = `<div class="card"><label>Cliente</label><select data-action="credit-investor-selector">${state.investors.map(investor => `<option value="${investor.id}" ${investor.id === credit.investor_id ? 'selected' : ''}>${escapeHtml(investor.display_name)}${isNegotiated(investor) ? '' : ` (lead · ${escapeHtml(investor.crm_stage)})`}</option>`).join('')}</select></div>`;
   const fields = CREDIT_FIELDS.map(([key, label]) => `<div><label>${escapeHtml(label)}</label><input data-action="credit-field" data-key="${key}" value="${escapeHtml(credit[key] ?? '')}" ${editable ? '' : 'disabled'}></div>`).join('');
   const documents = required.map(label => `<label class="checkbox"><input type="checkbox" data-action="credit-document" data-investor-id="${credit.investor_id}" data-label="${escapeHtml(label)}" data-complete="${completed.has(label)}" ${completed.has(label) ? 'checked' : ''} ${editable ? '' : 'disabled'}> ${escapeHtml(label)}</label>`).join('');
-  return `${selector}<section class="card"><h3>Dados para aprovação</h3><div class="field-grid">${fields}<div><label>Perfil profissional</label><select data-action="credit-field" data-key="job" ${editable ? '' : 'disabled'}>${['CLT', 'Autônomo', 'Outro'].map(value => `<option ${value === credit.job ? 'selected' : ''}>${value}</option>`).join('')}</select></div><div><label>Casado</label><select data-action="credit-boolean" data-key="married" ${editable ? '' : 'disabled'}><option value="false" ${!credit.married ? 'selected' : ''}>Não</option><option value="true" ${credit.married ? 'selected' : ''}>Sim</option></select></div><div><label>Declarou IR</label><select data-action="credit-boolean" data-key="ir" ${editable ? '' : 'disabled'}><option value="false" ${!credit.ir ? 'selected' : ''}>Não</option><option value="true" ${credit.ir ? 'selected' : ''}>Sim</option></select></div>${credit.married ? `<div><label>Perfil do cônjuge</label><select data-action="credit-field" data-key="spouse_job" ${editable ? '' : 'disabled'}>${['CLT', 'Autônomo', 'Outro'].map(value => `<option ${value === credit.spouse_job ? 'selected' : ''}>${value}</option>`).join('')}</select></div><div><label>Cônjuge declarou IR</label><select data-action="credit-boolean" data-key="spouse_ir" ${editable ? '' : 'disabled'}><option value="false" ${!credit.spouse_ir ? 'selected' : ''}>Não</option><option value="true" ${credit.spouse_ir ? 'selected' : ''}>Sim</option></select></div>` : ''}</div></section><section class="card"><h3>Checklist de aprovação</h3>${documents}<p>${required.filter(label => completed.has(label)).length}/${required.length} documentos confirmados</p></section><section class="card"><h3>Decisão de crédito</h3><div class="field-grid"><div><label>Status</label><select data-action="credit-status" ${editable ? '' : 'disabled'}>${['Coleta', 'Em análise', 'Aprovado', 'Reprovado'].map(value => `<option ${value === credit.status ? 'selected' : ''}>${value}</option>`).join('')}</select></div><div><label>Valor aprovado</label><input type="number" min="0" data-action="credit-field" data-key="approved_limit" value="${Number(credit.approved_limit || 0)}" ${editable ? '' : 'disabled'}></div><div><label>Validade</label><input type="date" data-action="credit-field" data-key="validity" value="${escapeHtml(credit.validity || '')}" ${editable ? '' : 'disabled'}></div></div><p class="${creditCaseComplete(state, credit) ? 'ok' : 'warn'}">${creditCaseComplete(state, credit) ? 'Dossiê documental completo' : 'Há campos ou documentos pendentes'}</p><small>A aprovação é registrada manualmente; não existe integração com os sistemas da CAIXA.</small></section>`;
+  return `${selector}<section class="card"><h3>Dados para aprovação</h3><div class="field-grid">${fields}<div><label>Perfil profissional</label><select data-action="credit-field" data-key="job" ${editable ? '' : 'disabled'}>${['CLT', 'Autônomo', 'Outro'].map(value => `<option ${value === credit.job ? 'selected' : ''}>${value}</option>`).join('')}</select></div><div><label>Casado</label><select data-action="credit-boolean" data-key="married" ${editable ? '' : 'disabled'}><option value="false" ${!credit.married ? 'selected' : ''}>Não</option><option value="true" ${credit.married ? 'selected' : ''}>Sim</option></select></div><div><label>Declarou IR</label><select data-action="credit-boolean" data-key="ir" ${editable ? '' : 'disabled'}><option value="false" ${!credit.ir ? 'selected' : ''}>Não</option><option value="true" ${credit.ir ? 'selected' : ''}>Sim</option></select></div>${credit.married ? `<div><label>Perfil do cônjuge</label><select data-action="credit-field" data-key="spouse_job" ${editable ? '' : 'disabled'}>${['CLT', 'Autônomo', 'Outro'].map(value => `<option ${value === credit.spouse_job ? 'selected' : ''}>${value}</option>`).join('')}</select></div><div><label>Cônjuge declarou IR</label><select data-action="credit-boolean" data-key="spouse_ir" ${editable ? '' : 'disabled'}><option value="false" ${!credit.spouse_ir ? 'selected' : ''}>Não</option><option value="true" ${credit.spouse_ir ? 'selected' : ''}>Sim</option></select></div>` : ''}</div></section><section class="card"><h3>Checklist de aprovação</h3>${documents}<p>${required.filter(label => completed.has(label)).length}/${required.length} documentos confirmados</p></section><section class="card"><div class="row between"><h3>Decisão de crédito</h3>${creditBadge(credit.id || credit.status !== 'Aguardando documentos' ? credit : null)}</div><div class="field-grid"><div><label>Status</label><select data-action="credit-status" ${editable ? '' : 'disabled'}>${CREDIT_STATUSES.map(value => `<option ${value === credit.status ? 'selected' : ''}>${value}</option>`).join('')}</select></div><div><label>Valor solicitado</label><input type="number" min="0" step="0.01" data-action="credit-field" data-key="requested_amount" value="${credit.requested_amount ?? ''}" ${editable ? '' : 'disabled'}></div><div><label>Valor aprovado</label><input type="number" min="0" step="0.01" data-action="credit-field" data-key="approved_limit" value="${Number(credit.approved_limit || 0)}" ${editable ? '' : 'disabled'}></div><div><label>Validade da aprovação</label><input type="date" data-action="credit-field" data-key="validity" value="${escapeHtml(String(credit.validity || '').slice(0, 10))}" ${editable ? '' : 'disabled'}><small class="muted">Se ficar vazia, ao aprovar sugerimos ${CREDIT_DEFAULT_VALIDITY_DAYS} dias.</small></div><div><label>Motivo da reprovação</label><input data-action="credit-field" data-key="rejection_reason" maxlength="500" placeholder="Obrigatório para reprovar" value="${escapeHtml(credit.rejection_reason ?? '')}" ${editable ? '' : 'disabled'}></div></div><label>Observações da análise</label><textarea data-action="credit-field" data-key="notes" maxlength="2000" ${editable ? '' : 'disabled'}>${escapeHtml(credit.notes ?? '')}</textarea>${credit.approved_at ? `<p class="muted">Aprovado em ${formatDate(credit.approved_at)}${credit.analyst_name ? ` por ${escapeHtml(credit.analyst_name)}` : ''}.</p>` : ''}<p class="${creditCaseComplete(state, credit) ? 'ok' : 'warn'}">${creditCaseComplete(state, credit) ? 'Dossiê documental completo' : 'Há campos ou documentos pendentes'}</p><p class="muted">O crédito vale para o cliente, não para um imóvel. Enquanto estiver aprovado e dentro da validade, ele libera o vínculo de imóveis financiados e a etapa de proposta.</p><small>A aprovação é registrada manualmente; não existe integração com os sistemas da CAIXA.</small></section>`;
 }
 
 function renderContracting() {
@@ -949,7 +1003,9 @@ function renderContracting() {
   return properties.map(property => {
     const completed = completedStepCodes(state, property.id);
     const creditSteps = flowFor(property).filter(item => item.sector === SECTOR.CREDIT);
-    return `<section class="card"><div class="row between"><div><span class="pill">${escapeHtml(property.purchase_mode)}</span><h3>${escapeHtml(property.name)}</h3><p>${escapeHtml(investorName(property.investor_id))}</p></div><span class="pill ${debtsReleased(state, property) ? 'ok' : 'warning'}">${debtsReleased(state, property) ? 'Liberado para regularização' : 'Em contratação'}</span></div><div class="journey">${creditSteps.map(item => {
+    const credit = creditOf(property.investor_id);
+    const boleto = property.boleto_paid_at ? `Boleto pago em ${formatDate(property.boleto_paid_at)}` : boletoOverdue(property) ? 'Boleto vencido' : property.boleto_due_at ? `Boleto vence em ${formatDate(property.boleto_due_at)}` : 'Boleto não emitido';
+    return `<section class="card"><div class="row between"><div><span class="pill">${escapeHtml(property.purchase_mode)}</span><h3>${escapeHtml(property.name)}</h3><p>${escapeHtml(investorName(property.investor_id))}</p><p>${creditBadge(credit)} <small class="muted">${escapeHtml(boleto)}${property.purchase_mode === 'FGTS' && property.fgts_value ? ` · FGTS ${money(property.fgts_value)}` : ''}</small></p></div><span class="pill ${debtsReleased(state, property) ? 'ok' : 'warning'}">${debtsReleased(state, property) ? 'Liberado para regularização' : 'Em contratação'}</span></div><div class="journey">${creditSteps.map(item => {
       const index = flowFor(property).findIndex(step => step.code === item.code);
       const done = completed.has(item.code);
       const disabled = ![ROLE.ADMIN, ROLE.CREDIT].includes(profile.app_role) || !nextStepAvailable(state, property, index);
@@ -1124,7 +1180,7 @@ document.addEventListener('change', async event => {
   } else if (action === 'debt-flag') {
     await run(() => store.updateDebt(target.dataset.debtId, { [target.dataset.field]: target.checked }), 'Tratativa atualizada.');
   } else if (action === 'credit-field') {
-    const value = target.type === 'number' ? Number(target.value) : target.value;
+    const value = target.type === 'number' ? (target.value === '' ? null : Number(target.value)) : (target.type === 'date' && !target.value ? null : target.value);
     await run(() => store.updateCreditCase(currentCreditCase().investor_id, { [target.dataset.key]: value }));
   } else if (action === 'credit-boolean') {
     await run(() => store.updateCreditCase(currentCreditCase().investor_id, { [target.dataset.key]: target.value === 'true' }));
@@ -1137,7 +1193,21 @@ document.addEventListener('change', async event => {
       render();
       return;
     }
-    await run(() => store.updateCreditCase(credit.investor_id, { status: target.value }), 'Status de crédito atualizado.');
+    const changes = { status: target.value };
+    if (target.value === 'Aprovado') {
+      if (!(Number(credit.approved_limit) > 0)) {
+        toast('Informe o valor aprovado antes de aprovar o crédito.', true);
+        render();
+        return;
+      }
+      if (!credit.validity) changes.validity = addDays(todayInSaoPaulo(), CREDIT_DEFAULT_VALIDITY_DAYS);
+    }
+    if (target.value === 'Reprovado' && !String(credit.rejection_reason ?? '').trim()) {
+      toast('Escreva o motivo da reprovação antes de reprovar.', true);
+      render();
+      return;
+    }
+    await run(() => store.updateCreditCase(credit.investor_id, changes), changes.validity ? `Crédito aprovado com validade até ${formatDate(changes.validity)}. Ajuste a data se o prazo for outro.` : 'Status de crédito atualizado.');
   } else if (action === 'se091') {
     await run(() => store.updateSe091(target.dataset.propertyId, target.dataset.field, target.checked), 'SE 091 atualizado.');
   } else if (action === 'billing-step') {
@@ -1233,6 +1303,17 @@ document.addEventListener('submit', async event => {
       const property = await store.createProperty(propertyPayload(data));
       selectedPropertyId = property.id;
     }, 'Imóvel vinculado ao cliente.');
+  } else if (kind === 'property-payment') {
+    const numberOrNull = key => (data.get(key) === null || data.get(key) === '' ? null : Number(data.get(key)));
+    const dateOrNull = key => data.get(key) || null;
+    await run(() => store.setPropertyPayment(form.dataset.propertyId, {
+      boleto_value: numberOrNull('boleto_value'),
+      boleto_issued_at: dateOrNull('boleto_issued_at'),
+      boleto_due_at: dateOrNull('boleto_due_at'),
+      boleto_paid_at: dateOrNull('boleto_paid_at'),
+      fgts_value: numberOrNull('fgts_value'),
+      own_funds_value: numberOrNull('own_funds_value'),
+    }), 'Pagamento atualizado.');
   } else if (kind === 'add-requirement') {
     await run(() => store.addRequirement(data.get('property_id'), data.get('description')), 'Exigência adicionada.');
   } else if (kind === 'invoice-batch') {
