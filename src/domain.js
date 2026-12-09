@@ -33,7 +33,7 @@ export const MENU_GROUPS = Object.freeze({
     group('Crédito e contratação', ['Aprovação de crédito', 'Contratação', 'SE 091']),
     group('Regularização documental', ['Documentação']),
     group('Débitos', ['Débitos']),
-    group('Financeiro', ['Faturamento']),
+    group('Financeiro', ['Previsão', 'Aptos a faturar', 'Faturamento']),
     group('Gestão', ['Usuários e permissões', 'Histórico', 'Configurações']),
   ]),
   [ROLE.CREDIT]: Object.freeze([
@@ -334,7 +334,19 @@ export function isReadyForBilling(state, property) {
     .filter(document => document.property_id === property.id && document.required)
     .every(document => Boolean(document.checked_at));
   const noRequirements = !state.registryRequirements.some(item => item.property_id === property.id && !item.resolved_at);
-  return isRegistered(state, property) && requiredDocsReady && noRequirements;
+  return isRegistered(state, property) && completedStepCodes(state, property.id).has('iptu_atualizado') && requiredDocsReady && noRequirements;
+}
+
+export function commissionOf(property) {
+  return Math.round(Number(property.sale_value || 0) * Number(property.commission_rate || 0)) / 100;
+}
+
+// Situação financeira do imóvel: em andamento, apto a faturar, faturado (NF emitida) ou recebido.
+export function billingStage(state, property) {
+  const codes = new Set(state.billingSteps.filter(item => item.property_id === property.id && item.completed_at).map(item => item.step_code));
+  if (codes.has('comissao_recebida')) return 'recebido';
+  if (codes.has('nota_fiscal_emitida')) return 'faturado';
+  return isReadyForBilling(state, property) ? 'apto' : 'andamento';
 }
 
 export function billingComplete(state, property) {

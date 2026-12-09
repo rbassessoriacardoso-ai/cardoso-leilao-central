@@ -1,5 +1,5 @@
 begin;
-select plan(47);
+select plan(52);
 
 insert into auth.users (id, email, raw_user_meta_data) values
   ('00000000-0000-4000-8000-000000000001', 'admin@test.invalid', '{}'),
@@ -207,6 +207,39 @@ where property_id = '20000000-0000-4000-8000-000000000001' and kind = 'Condomín
 select throws_ok(
   $$update public.debts set status = 'enviado_caixa' where property_id = '20000000-0000-4000-8000-000000000001' and kind = 'Condomínio'$$,
   'P0001', 'O envio à CAIXA libera depois do pagamento do lance (à vista), do contrato assinado (financiado) ou da minuta assinada (FGTS).', 'envio só depois da etapa de compra');
+reset role;
+
+-- Financeiro (fase 7)
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+select throws_ok(
+  $$select public.set_billing_step('20000000-0000-4000-8000-000000000002', 'conferencia_gerencial', true)$$,
+  'P0001', 'O imóvel só fica apto a faturar com o registro concluído e o RGI e o IPTU arquivados.', 'apto a faturar só com IPTU arquivado');
+reset role;
+insert into public.attachments (investor_id, property_id, kind, file_name, mime_type, size_bytes, storage_path, uploaded_by)
+values ('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000002', 'iptu', 'iptu.pdf', 'application/pdf', 1000,
+  'people/10000000-0000-4000-8000-000000000002/iptu.pdf', '00000000-0000-4000-8000-000000000003');
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000003","role":"authenticated"}', true);
+select public.set_journey_step('20000000-0000-4000-8000-000000000002', 'iptu_atualizado', true);
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+select public.set_billing_step('20000000-0000-4000-8000-000000000002', 'conferencia_gerencial', true);
+select public.set_billing_step('20000000-0000-4000-8000-000000000002', 'documentacao_enviada_caixa', true);
+select public.set_billing_step('20000000-0000-4000-8000-000000000002', 'ateste_autorizado', true);
+select throws_ok(
+  $$select public.set_billing_step('20000000-0000-4000-8000-000000000002', 'comissao_recebida', true)$$,
+  'P0001', 'Registre o recebimento com valor e data', 'recebimento não é marcado sem valor');
+select public.create_invoice_batch('NF-TESTE-1', array['20000000-0000-4000-8000-000000000002']::uuid[]);
+select throws_ok(
+  $$select public.register_commission_receipt('20000000-0000-4000-8000-000000000002', 6000, current_date)$$,
+  'P0001', 'Envie a nota fiscal antes de registrar o recebimento.', 'recebimento só depois da NF enviada');
+select public.set_billing_step('20000000-0000-4000-8000-000000000002', 'nota_fiscal_enviada', true);
+select public.register_commission_receipt('20000000-0000-4000-8000-000000000002', 6000, current_date);
+select ok((select completed_at is not null from public.billing_steps where property_id = '20000000-0000-4000-8000-000000000002' and step_code = 'comissao_recebida'), 'recebimento conclui o faturamento');
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000002","role":"authenticated"}', true);
+select throws_ok(
+  $$select public.register_commission_receipt('20000000-0000-4000-8000-000000000002', 6000, current_date)$$,
+  'P0001', 'Apenas o administrador pode registrar recebimentos', 'só o administrador registra recebimento');
 reset role;
 
 select * from finish();

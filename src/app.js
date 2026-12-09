@@ -61,6 +61,8 @@ import {
   itbiOverdue,
   requirementOverdue,
   DEBT_STATUSES,
+  billingStage,
+  commissionOf,
 } from './domain.js';
 
 const SECTOR_NAMES = { geral: 'Administrador', credito: 'Crédito e contratação', regularizacao: 'Regularização documental', debitos: 'Débitos' };
@@ -196,6 +198,8 @@ function render() {
   else if (page === 'Contratação') html += renderContracting();
   else if (page === 'SE 091') html += renderSe091();
   else if (page === 'Faturamento') html += renderBilling();
+  else if (page === 'Previsão') html += renderForecast();
+  else if (page === 'Aptos a faturar') html += renderReadyToBill();
   else if (page === 'Histórico') html += renderAudit();
   else if (page === 'Configurações') html += renderSettings();
   else html += '<div class="card empty">Área indisponível para este perfil.</div>';
@@ -215,6 +219,8 @@ const MENU_ICONS = Object.freeze({
   'Documentação': '<path d="M4 6h16M4 12h16M4 18h10"/>',
   'Débitos': '<circle cx="12" cy="12" r="8"/><path d="M12 8v5M12 16h.01"/>',
   'Faturamento': '<path d="M4 18l5-6 4 3 7-9"/>',
+  'Previsão': '<path d="M4 19h16"/><path d="M7 15v-3M12 15V8M17 15v-6"/>',
+  'Aptos a faturar': '<path d="M5 12l4 4 10-10"/>',
   'Usuários e permissões': '<circle cx="12" cy="8" r="3"/><path d="M5 20c1-4 4-5 7-5s6 1 7 5"/>',
   'Histórico': '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
   'Configurações': '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>',
@@ -412,7 +418,7 @@ function myDemands() {
   }
   if (role === ROLE.ADMIN) {
     for (const property of state.properties.filter(billingPending)) {
-      items.push({ tone: 'faturamento', title: `Faturar · ${property.name}`, detail: `Comissão prevista ${money(Number(property.sale_value) * Number(property.commission_rate) / 100)}`, page: 'Faturamento' });
+      items.push({ tone: 'faturamento', title: `Faturar · ${property.name}`, detail: `Comissão prevista ${money(Number(property.sale_value) * Number(property.commission_rate) / 100)}`, page: 'Aptos a faturar' });
     }
   }
   return items;
@@ -459,7 +465,7 @@ function homeMetrics() {
     + kpi('Leads no CRM', state.investors.filter(item => !isNegotiated(item) && item.crm_stage !== LOST).length, `${state.investors.filter(item => item.crm_stage === 'Pendente de retorno').length} pendentes de retorno`)
     + kpi('SE 091 pendentes', properties.filter(se091Pending).length)
     + kpi('Aptos a faturar', properties.filter(billingPending).length)
-    + kpi('Exigências de cartório', state.registryRequirements.filter(item => !item.resolved_at).length, 'em aberto');
+    + kpi('Recebido no mês', money(properties.filter(item => String(item.commission_received_at ?? '').slice(0, 7) === todayInSaoPaulo().slice(0, 7)).reduce((sum, item) => sum + Number(item.commission_received_value || 0), 0)), `${state.registryRequirements.filter(item => !item.resolved_at).length} exigências de cartório abertas`);
 }
 
 function teamNow() {
@@ -474,7 +480,7 @@ function teamNow() {
 }
 
 const QUICK_ACTIONS = Object.freeze({
-  [ROLE.ADMIN]: [['＋ Novo lead', 'CRM'], ['Investidores', 'Investidores'], ['Faturamento', 'Faturamento']],
+  [ROLE.ADMIN]: [['＋ Novo lead', 'CRM'], ['Investidores', 'Investidores'], ['Aptos a faturar', 'Aptos a faturar']],
   [ROLE.CREDIT]: [['Aprovação de crédito', 'Aprovação de crédito'], ['Contratação', 'Contratação'], ['SE 091', 'SE 091']],
   [ROLE.FLAVIA]: [['Documentação', 'Documentação'], ['Imóveis', 'Imóveis']],
   [ROLE.PETERSON]: [['Débitos', 'Débitos']],
@@ -1130,23 +1136,74 @@ function renderSe091() {
   }).join('');
 }
 
-function renderBilling() {
-  const readyCount = state.properties.filter(property => isReadyForBilling(state, property)).length;
-  const received = state.properties.filter(property => billingComplete(state, property)).reduce((sum, property) => sum + Number(property.sale_value) * Number(property.commission_rate) / 100, 0);
-  const editable = profile.app_role === ROLE.ADMIN;
-  const cards = state.properties.map(property => {
-    const steps = state.billingSteps.filter(item => item.property_id === property.id).sort((a, b) => a.position - b.position);
-    const ready = isReadyForBilling(state, property);
-    return `<section class="card"><div class="row between"><div><h3>${escapeHtml(property.name)}</h3><b>${money(Number(property.sale_value) * Number(property.commission_rate) / 100)}</b> · ${Number(property.commission_rate)}%</div><span class="pill ${ready ? 'ok' : 'warning'}">${ready ? 'Pronto para faturamento' : 'Aguardando registro/documentos'}</span></div>${steps.map((item, index) => {
-      const done = Boolean(item.completed_at);
-      const previousDone = index === 0 || Boolean(steps[index - 1]?.completed_at);
-      const disabled = !editable || !ready || !previousDone || item.step_code === 'nota_fiscal_emitida';
-      return `<label class="checkbox"><input type="checkbox" data-action="billing-step" data-property-id="${property.id}" data-step-code="${item.step_code}" data-complete="${done}" ${done ? 'checked' : ''} ${disabled ? 'disabled' : ''}> ${escapeHtml(item.label)}</label>`;
-    }).join('')}<p>${processComplete(state, property) ? '<span class="ok">Processo totalmente finalizado</span>' : '<span class="warn">Processo ainda aberto</span>'}</p></section>`;
+const STAGE_LABEL = { andamento: 'Em andamento', apto: 'Apto a faturar', faturado: 'Faturado', recebido: 'Recebido' };
+const monthKey = value => String(value ?? '').slice(0, 7);
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+function billingStepsOf(property) {
+  return state.billingSteps.filter(item => item.property_id === property.id).sort((a, b) => a.position - b.position);
+}
+
+function invoiceOf(property) {
+  return state.invoiceBatches.find(batch => (batch.property_ids ?? []).includes(property.id));
+}
+
+function renderForecast() {
+  const today = todayInSaoPaulo();
+  const rows = state.properties.map(property => ({ property, stage: billingStage(state, property), step: currentStep(state, property) }));
+  const sum = list => money(list.reduce((total, item) => total + commissionOf(item.property), 0));
+  const open = rows.filter(item => ['andamento', 'apto'].includes(item.stage));
+  const near = rows.filter(item => item.stage === 'apto' || (item.stage === 'andamento' && ['registro_concluido', 'iptu_atualizado', 'entrada_registro'].includes(item.step?.code)));
+  const receivedMonth = state.properties.filter(property => monthKey(property.commission_received_at) === monthKey(today));
+  const table = rows.filter(item => item.stage !== 'recebido').map(({ property, stage, step }) => `<tr><td><b>${escapeHtml(property.name)}</b><br><small class="muted">${escapeHtml(investorName(property.investor_id))}</small></td><td>${escapeHtml(property.purchase_mode)}</td><td>${escapeHtml(step?.label ?? 'Jornada concluída')}</td><td>${money(commissionOf(property))}<br><small class="muted">${Number(property.commission_rate)}% de ${money(property.sale_value)}</small></td><td><span class="pill ${stage === 'apto' ? 'ok' : stage === 'faturado' ? 'info' : 'warning'}">${STAGE_LABEL[stage]}</span></td></tr>`).join('');
+  return `<div class="kpis">${kpi('Previsão total', sum(open), plural(open.length, 'imóvel ainda sem nota', 'imóveis ainda sem nota'), true)}${kpi('Previsão próxima', sum(near), 'aptos ou já no cartório')}${kpi('A receber', sum(rows.filter(item => item.stage === 'faturado')), 'notas emitidas')}${kpi('Recebido no mês', money(receivedMonth.reduce((total, property) => total + Number(property.commission_received_value || 0), 0)), plural(receivedMonth.length, 'recebimento', 'recebimentos'))}</div>
+    <section class="card"><h3>Previsão de comissão</h3><div class="scroll"><table><thead><tr><th>Imóvel</th><th>Modalidade</th><th>Etapa atual</th><th>Comissão</th><th>Situação</th></tr></thead><tbody>${table || '<tr><td colspan="5">Nenhum imóvel em aberto.</td></tr>'}</tbody></table></div><p class="muted">A comissão é a taxa do imóvel (5% por padrão) sobre o valor de aquisição. "Previsão próxima" soma os aptos a faturar e os que já deram entrada no cartório.</p></section>`;
+}
+
+function billingStepRows(property, codes) {
+  const steps = billingStepsOf(property);
+  const ready = isReadyForBilling(state, property);
+  return steps.filter(item => codes.includes(item.step_code)).map(item => {
+    const index = steps.indexOf(item);
+    const done = Boolean(item.completed_at);
+    const previousDone = index === 0 || Boolean(steps[index - 1]?.completed_at);
+    const disabled = !ready || !previousDone;
+    return `<label class="checkbox"><input type="checkbox" data-action="billing-step" data-property-id="${property.id}" data-step-code="${item.step_code}" data-complete="${done}" ${done ? 'checked' : ''} ${disabled ? 'disabled' : ''}> ${escapeHtml(item.label)}${done ? ` <small class="muted">${formatDate(item.completed_at)}</small>` : ''}</label>`;
   }).join('');
-  const candidates = state.properties.filter(property => state.billingSteps.some(item => item.property_id === property.id && item.step_code === 'ateste_autorizado' && item.completed_at) && !state.billingSteps.some(item => item.property_id === property.id && item.step_code === 'nota_fiscal_emitida' && item.completed_at));
-  const batches = `<section class="card"><h3>Novo lote de nota fiscal</h3><form data-form="invoice-batch">${candidates.map(property => `<label class="checkbox"><input type="checkbox" name="property_ids" value="${property.id}"> ${escapeHtml(property.name)} · ${money(Number(property.sale_value) * Number(property.commission_rate) / 100)}</label>`).join('') || '<p class="muted">Nenhum imóvel com ateste autorizado.</p>'}<div class="row"><input name="invoice_number" required placeholder="Número da NF emitida externamente" ${editable ? '' : 'disabled'}><button type="submit" ${editable && candidates.length ? '' : 'disabled'}>Registrar lote</button></div></form>${state.invoiceBatches.map(batch => `<p>NF ${escapeHtml(batch.invoice_number)} · ${money(batch.amount)} · ${batch.property_ids.length} imóveis</p>`).join('')}</section>`;
-  return `<div class="grid">${metric('Prontos para conferência', readyCount)}${metric('Comissão recebida', money(received))}</div>${cards}${batches}`;
+}
+
+function renderReadyToBill() {
+  const ready = state.properties.filter(property => billingStage(state, property) === 'apto');
+  const cards = ready.map(property => `<section class="card"><div class="row between"><div><h3>${escapeHtml(property.name)}</h3><small class="muted">${escapeHtml(investorName(property.investor_id))} · ${escapeHtml(property.purchase_mode)}</small></div><div class="money-tag">${money(commissionOf(property))}</div></div>
+      <div class="row"><span class="pill ok">RGI arquivado</span><span class="pill ok">IPTU arquivado</span></div>
+      ${billingStepRows(property, ['conferencia_gerencial', 'documentacao_enviada_caixa', 'ateste_autorizado'])}</section>`).join('');
+  const candidates = ready.filter(property => state.billingSteps.some(item => item.property_id === property.id && item.step_code === 'ateste_autorizado' && item.completed_at));
+  const batch = `<section class="card"><h3>Emitir nota fiscal (lote)</h3><form data-form="invoice-batch">${candidates.map(property => `<label class="checkbox"><input type="checkbox" name="property_ids" value="${property.id}" checked> ${escapeHtml(property.name)} · ${money(commissionOf(property))}</label>`).join('') || '<p class="muted">Nenhum imóvel com ateste autorizado.</p>'}<div class="row"><input name="invoice_number" required placeholder="Número da NF emitida no sistema da prefeitura"><button type="submit" ${candidates.length ? '' : 'disabled'}>Registrar nota</button></div></form><p class="muted">A nota é emitida fora da Central. Aqui fica o registro do número e dos imóveis que ela cobre.</p></section>`;
+  return `<div class="kpis">${kpi('Aptos a faturar', ready.length, money(ready.reduce((total, property) => total + commissionOf(property), 0)), true)}${kpi('Com ateste autorizado', candidates.length, 'prontos para a nota')}</div>${cards || '<div class="card empty">Nenhum imóvel apto a faturar. Um imóvel fica apto quando o registro é concluído e o RGI e o IPTU estão arquivados.</div>'}${batch}`;
+}
+
+function renderBilling() {
+  const today = todayInSaoPaulo();
+  const invoiced = state.properties.filter(property => billingStage(state, property) === 'faturado');
+  const received = state.properties.filter(property => billingStage(state, property) === 'recebido')
+    .sort((a, b) => String(b.commission_received_at).localeCompare(String(a.commission_received_at)));
+  const receivedMonth = received.filter(property => monthKey(property.commission_received_at) === monthKey(today));
+  const pending = invoiced.map(property => {
+    const sent = state.billingSteps.some(item => item.property_id === property.id && item.step_code === 'nota_fiscal_enviada' && item.completed_at);
+    const invoice = invoiceOf(property);
+    return `<section class="card"><div class="row between"><div><h3>${escapeHtml(property.name)}</h3><small class="muted">${invoice ? `${escapeHtml(invoice.invoice_number)} · ` : ''}${escapeHtml(investorName(property.investor_id))}</small></div><div class="money-tag">${money(commissionOf(property))}</div></div>
+      ${billingStepRows(property, ['nota_fiscal_enviada'])}
+      <form class="row" data-form="commission-receipt" data-property-id="${property.id}"><div><label>Valor recebido</label><input name="value" type="number" min="0.01" step="0.01" value="${commissionOf(property)}" required ${sent ? '' : 'disabled'}></div><div><label>Recebido em</label><input name="received_at" type="date" value="${today}" required ${sent ? '' : 'disabled'}></div><button type="submit" ${sent ? '' : 'disabled'}>Registrar recebimento</button></form>
+      ${sent ? '' : '<p class="muted">Marque a nota como enviada para registrar o recebimento.</p>'}</section>`;
+  }).join('');
+  const receivedRows = received.map(property => {
+    const difference = Number(property.commission_received_value || 0) - commissionOf(property);
+    return `<tr><td><b>${escapeHtml(property.name)}</b><br><small class="muted">${escapeHtml(invoiceOf(property)?.invoice_number ?? '')}</small></td><td>${formatDate(property.commission_received_at)}</td><td>${money(property.commission_received_value)}${Math.abs(difference) > 0.009 ? `<br><small class="warn">${money(Math.abs(difference))} ${difference > 0 ? 'acima' : 'abaixo'} do previsto</small>` : ''}</td><td><button type="button" class="alt" data-action="billing-step" data-property-id="${property.id}" data-step-code="comissao_recebida" data-complete="true">Desfazer</button></td></tr>`;
+  }).join('');
+  return `<div class="kpis">${kpi('A receber', money(invoiced.reduce((total, property) => total + commissionOf(property), 0)), plural(invoiced.length, 'nota emitida', 'notas emitidas'), true)}${kpi('Recebido no mês', money(receivedMonth.reduce((total, property) => total + Number(property.commission_received_value || 0), 0)), plural(receivedMonth.length, 'recebimento', 'recebimentos'))}${kpi('Recebido no total', money(received.reduce((total, property) => total + Number(property.commission_received_value || 0), 0)), plural(received.length, 'imóvel', 'imóveis'))}</div>
+    <h3 class="section-title">Faturados, aguardando recebimento</h3>${pending || '<div class="card empty">Nenhuma nota aguardando recebimento.</div>'}
+    <section class="card"><h3>Recebidos</h3><div class="scroll"><table><thead><tr><th>Imóvel</th><th>Data</th><th>Valor</th><th></th></tr></thead><tbody>${receivedRows || '<tr><td colspan="4">Nenhum recebimento registrado.</td></tr>'}</tbody></table></div></section>
+    <section class="card"><h3>Notas registradas</h3>${state.invoiceBatches.map(batch => `<p>${escapeHtml(batch.invoice_number)} · ${money(batch.amount)} · ${batch.property_ids.length} ${batch.property_ids.length === 1 ? 'imóvel' : 'imóveis'}</p>`).join('') || '<p class="muted">Nenhuma nota registrada.</p>'}</section>`;
 }
 
 function renderAudit() {
@@ -1421,6 +1478,8 @@ document.addEventListener('submit', async event => {
     }), 'Pagamento atualizado.');
   } else if (kind === 'add-requirement') {
     await run(() => store.addRequirement(data.get('property_id'), data.get('description'), data.get('due_at') || null), 'Exigência adicionada.');
+  } else if (kind === 'commission-receipt') {
+    await run(() => store.registerCommissionReceipt(form.dataset.propertyId, Number(data.get('value')), data.get('received_at')), 'Recebimento registrado.');
   } else if (kind === 'debt') {
     const amount = key => (data.get(key) === '' || data.get(key) === null ? null : Number(data.get(key)));
     const text = key => (data.get(key) ?? '').trim() || null;

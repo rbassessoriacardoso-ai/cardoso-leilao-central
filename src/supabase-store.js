@@ -267,6 +267,11 @@ export class SupabaseStore {
     if (error) throw new Error(error.message);
   }
 
+  async registerCommissionReceipt(propertyId, value, receivedAt) {
+    const { error } = await this.client.rpc('register_commission_receipt', { p_property_id: propertyId, p_value: value, p_received_at: receivedAt });
+    if (error) throw new Error(error.message);
+  }
+
   async toggleBillingStep(propertyId, stepCode, currentlyComplete) {
     const { error } = await this.client.rpc('set_billing_step', { p_property_id: propertyId, p_step_code: stepCode, p_complete: !currentlyComplete });
     if (error) throw new Error(error.message);

@@ -122,6 +122,12 @@ Não execute `db reset --remote` em produção: esse comando apaga os dados remo
 - Só vai à CAIXA o débito com parcela da CAIXA, e o envio libera depois do lance pago (à vista), do contrato assinado (financiado) ou da minuta assinada (FGTS).
 - Concluir exige a certidão; com parcela da CAIXA, exige também o envio e o pagamento confirmado.
 
+## Financeiro (só administrador)
+
+- Previsão: comissão (taxa do imóvel, 5% por padrão) de todo imóvel ainda sem nota, com a etapa atual e a previsão próxima (aptos ou já no cartório).
+- Aptos a faturar: o imóvel só fica apto com o registro concluído e o RGI e o IPTU arquivados. Ali ficam conferência, envio à CAIXA, ateste e o registro da nota fiscal em lote.
+- Faturamento: notas emitidas aguardando recebimento, registro do recebimento com valor e data (diferença do previsto aparece) e a lista de recebidos.
+
 ## 5. Matriz de acesso
 
 | Perfil | Nível | Acesso principal |
