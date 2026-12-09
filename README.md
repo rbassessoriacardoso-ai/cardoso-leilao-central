@@ -97,6 +97,14 @@ Não execute `db reset --remote` em produção: esse comando apaga os dados remo
 4. Atualize `ALLOWED_ORIGINS` para o domínio final exato e remova origens locais se não forem necessárias.
 5. Teste novamente os cinco perfis com cadastros fictícios.
 
+## Crédito e jornadas
+
+- O crédito é do cliente, não do imóvel. Status: Solicitado, Aguardando documentos, Documentos recebidos, Em análise, Com pendências, Aprovado e Reprovado.
+- Aprovar exige valor aprovado e validade (a tela sugere 90 dias quando a data fica vazia). Reprovar exige motivo.
+- Um imóvel Financiado só pode ser vinculado, e a etapa de proposta só pode ser concluída, com crédito aprovado e dentro da validade. A modalidade não muda depois do vínculo.
+- O boleto (5% no Financiado e no FGTS) tem valor, emissão, vencimento e pagamento. A etapa de boleto pago só conclui com a data de pagamento registrada.
+- Jornadas: À vista (proposta, boleto, ITBI, escritura, registro); Financiado (proposta, boleto 5%, formulários CAIXA, envio de documentos, conformidade, contrato gerado e assinado, ITBI, registro); FGTS (proposta, boleto ou recursos próprios, controle do FGTS, minuta CAIXA gerada e assinada, ITBI, escritura, registro).
+
 ## 5. Matriz de acesso
 
 | Perfil | Nível | Acesso principal |

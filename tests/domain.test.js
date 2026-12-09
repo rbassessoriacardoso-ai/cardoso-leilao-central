@@ -2,6 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   BILLING_STEPS,
+  addDays,
+  boletoOverdue,
+  creditExpired,
+  creditIsValid,
   FLOWS,
   ROLE,
   SE091_REQUIRED_CODES,
@@ -124,4 +128,26 @@ test('leitura por IA: junta sugestões, omite o que já está na ficha e avisa n
   assert.equal(result.rows.find(row => row.key === 'display_name').value, 'Maria S. Teste', 'vale o documento mais recente');
   assert.ok(result.warnings.some(text => text.includes('nome não é o mesmo')));
   assert.ok(result.warnings.some(text => text.includes('documento cortado')));
+});
+
+test('crédito vale até a data de validade, no fuso de São Paulo', () => {
+  const now = new Date('2026-12-09T15:00:00Z');
+  assert.equal(creditIsValid({ status: 'Aprovado', validity: '2026-12-09' }, now), true);
+  assert.equal(creditIsValid({ status: 'Aprovado', validity: '2026-12-08' }, now), false);
+  assert.equal(creditExpired({ status: 'Aprovado', validity: '2026-12-08' }, now), true);
+  assert.equal(creditIsValid({ status: 'Em análise', validity: '2027-01-01' }, now), false);
+  assert.equal(addDays('2026-12-09', 90), '2027-03-09');
+});
+
+test('boleto vencido só quando passou do vencimento sem pagamento', () => {
+  const now = new Date('2026-12-09T15:00:00Z');
+  assert.equal(boletoOverdue({ boleto_due_at: '2026-12-08' }, now), true);
+  assert.equal(boletoOverdue({ boleto_due_at: '2026-12-08', boleto_paid_at: '2026-12-07' }, now), false);
+  assert.equal(boletoOverdue({ boleto_due_at: '2026-12-09' }, now), false);
+});
+
+test('as três jornadas seguem a ordem combinada', () => {
+  assert.deepEqual(FLOWS.Financiado.map(step => step.code).slice(0, 4), ['proposta_feita', 'lance_pago', 'formularios_assinados', 'envio_documentos']);
+  assert.ok(FLOWS.FGTS.some(step => step.code === 'fgts_controle'));
+  assert.ok(FLOWS['À vista'].every(step => step.code !== 'contrato_gerado'));
 });

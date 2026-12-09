@@ -8,6 +8,7 @@ import {
   ROLE_LABEL,
   SECTOR,
   canManageSector,
+  creditIsValid,
   flowFor,
 } from './domain.js';
 
@@ -30,7 +31,7 @@ function newCreditCase(investorId, overrides = {}) {
     investor_id: investorId,
     email: '', phone: '', profession: '', income: '', pis: '',
     married: false, job: 'CLT', spouse_job: 'CLT', ir: false, spouse_ir: false,
-    status: 'Coleta', approved_limit: 0, validity: '',
+    status: 'Aguardando documentos', approved_limit: 0, validity: '', requested_amount: null, approved_at: null, rejection_reason: null, notes: null,
     ...overrides,
   };
 }
@@ -45,8 +46,8 @@ function lead(leadId, name, overrides = {}) {
 
 function seed() {
   const properties = [
-    { id: 'prop-ipes', investor_id: 'inv-alfa', name: 'Condomínio dos Ipês · Casa 42', purchase_mode: 'À vista', sale_value: 125000, commission_rate: 5, active: true },
-    { id: 'prop-guanabara', investor_id: 'inv-alfa', name: 'Completo Guanabara · Apto 304', purchase_mode: 'FGTS', sale_value: 150000, commission_rate: 5, active: true },
+    { id: 'prop-ipes', investor_id: 'inv-alfa', name: 'Condomínio dos Ipês · Casa 42', purchase_mode: 'À vista', sale_value: 125000, commission_rate: 5, active: true, boleto_value: 6250, boleto_issued_at: '2026-12-01', boleto_due_at: '2026-12-04', boleto_paid_at: '2026-12-03' },
+    { id: 'prop-guanabara', investor_id: 'inv-alfa', name: 'Completo Guanabara · Apto 304', purchase_mode: 'FGTS', sale_value: 150000, commission_rate: 5, active: true, boleto_value: 7500, boleto_issued_at: '2026-12-07', boleto_due_at: '2026-12-10', boleto_paid_at: null, fgts_value: 142500, own_funds_value: 7500 },
     { id: 'prop-imperial', investor_id: 'inv-beta', name: 'Jardim Imperial · Apto 203', purchase_mode: 'Financiado', sale_value: 98000, commission_rate: 5, active: true },
   ];
   const journeySteps = [];
@@ -80,7 +81,7 @@ function seed() {
   })));
 
   return {
-    version: 4,
+    version: 5,
     investors: [
       lead('inv-alfa', 'Investidor Alfa', { external_ref: 'DEMO-01', crm_stage: NEGOTIATED, cpf: '11144477735', mobile: '(21) 99999-0001', email: 'alfa@exemplo.invalid', interest: 'À vista', purpose: 'Investimento', origin: 'Indicação', converted_at: iso() }),
       lead('inv-beta', 'Investidor Beta', { external_ref: 'DEMO-02', crm_stage: NEGOTIATED, cpf: '22255588846', mobile: '(21) 99999-0002', interest: 'Financiado', purpose: 'Moradia', origin: 'YouTube', converted_at: iso() }),
@@ -93,7 +94,7 @@ function seed() {
     documents,
     registryRequirements: [],
     debts,
-    creditCases: [newCreditCase('inv-alfa'), newCreditCase('inv-beta')],
+    creditCases: [newCreditCase('inv-alfa'), newCreditCase('inv-beta', { status: 'Aprovado', approved_limit: 90000, requested_amount: 95000, approved_at: '2026-12-02', validity: '2027-03-02', profession: 'Professora', income: 6200, email: 'beta@exemplo.invalid', phone: '(21) 99999-0002', pis: '000.00000.00-0' })],
     creditDocuments: [],
     se091: [{ property_id: 'prop-imperial', documentation_sent_at: null, guarantee_release_confirmed_at: null }],
     billingSteps,
@@ -118,7 +119,7 @@ export class DemoStore {
   #read() {
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
-      return saved?.version === 4 ? saved : seed();
+      return saved?.version === 5 ? saved : seed();
     } catch {
       return seed();
     }
@@ -316,6 +317,9 @@ export class DemoStore {
     if (buyer?.crm_stage !== NEGOTIATED) throw new Error('Marque o cliente como negociado antes de vincular um imóvel.');
     if (!buyer.cpf) throw new Error('Informe o CPF do cliente antes de vincular um imóvel.');
     if (input.caixa_property_ref && this.state.properties.some(item => item.caixa_property_ref === input.caixa_property_ref)) throw new Error('Já existe um imóvel com este código CAIXA.');
+    if (input.purchase_mode === 'Financiado' && !creditIsValid(this.state.creditCases.find(item => item.investor_id === input.investor_id))) {
+      throw new Error('Financiado exige crédito aprovado e dentro da validade antes da proposta.');
+    }
     const property = {
       ...input, id: id('property'), investor_id: input.investor_id, name: input.name.trim(), purchase_mode: input.purchase_mode,
       sale_value: Number(input.sale_value), commission_rate: Number(input.commission_rate || 5), active: true,
@@ -337,6 +341,15 @@ export class DemoStore {
   async toggleJourneyStep(propertyId, stepCode) {
     const item = this.state.journeySteps.find(row => row.property_id === propertyId && row.step_code === stepCode);
     if (!item) throw new Error('Etapa não encontrada.');
+    const owner = this.state.properties.find(row => row.id === propertyId);
+    if (!item.completed_at) {
+      const previous = this.state.journeySteps.find(row => row.property_id === propertyId && row.position === item.position - 1);
+      if (previous && !previous.completed_at) throw new Error('Conclua a etapa anterior primeiro');
+      if (stepCode === 'proposta_feita' && owner?.purchase_mode === 'Financiado' && !creditIsValid(this.state.creditCases.find(row => row.investor_id === owner.investor_id))) {
+        throw new Error('O crédito deste cliente não está aprovado ou venceu. Renove a aprovação antes da proposta.');
+      }
+      if (stepCode === 'lance_pago' && !owner?.boleto_paid_at) throw new Error('Registre a data de pagamento do boleto antes de concluir esta etapa.');
+    }
     item.completed_at = item.completed_at ? null : iso();
     if (!item.completed_at) {
       this.state.journeySteps.filter(row => row.property_id === propertyId && row.position > item.position).forEach(row => { row.completed_at = null; });
@@ -344,6 +357,15 @@ export class DemoStore {
     }
     const property = this.state.properties.find(row => row.id === propertyId);
     this.#audit('journey_steps', item.id, 'UPDATE', item.sector, property?.investor_id, `${item.label}: ${item.completed_at ? 'concluída' : 'reaberta'}`);
+    this.#write();
+  }
+
+  async setPropertyPayment(propertyId, payment) {
+    const property = this.state.properties.find(row => row.id === propertyId);
+    if (!property) throw new Error('Imóvel não encontrado');
+    if (payment.boleto_due_at && payment.boleto_issued_at && payment.boleto_due_at < payment.boleto_issued_at) throw new Error('O vencimento não pode ser antes da emissão.');
+    Object.assign(property, payment);
+    this.#audit('properties', propertyId, 'UPDATE', SECTOR.GENERAL, property.investor_id, `${property.name} · boleto atualizado`);
     this.#write();
   }
 
@@ -393,7 +415,18 @@ export class DemoStore {
       item = newCreditCase(investorId);
       this.state.creditCases.push(item);
     }
-    Object.assign(item, changes);
+    const next = { ...item, ...changes };
+    if ('status' in changes && changes.status !== item.status) {
+      if (next.status === 'Aprovado') {
+        if (!(Number(next.approved_limit) > 0)) throw new Error('Informe o valor aprovado antes de aprovar o crédito.');
+        if (!next.validity) throw new Error('Informe a validade da aprovação.');
+        next.approved_at = next.approved_at || new Date().toISOString().slice(0, 10);
+      }
+      if (next.status === 'Reprovado' && !String(next.rejection_reason ?? '').trim()) throw new Error('Informe o motivo da reprovação.');
+      next.analyst_name = this.getSession()?.display_name;
+    }
+    if (next.status !== 'Aprovado') next.approved_at = null;
+    Object.assign(item, next);
     this.#audit('credit_cases', investorId, 'UPDATE', SECTOR.CREDIT, investorId, 'Dossiê de crédito atualizado');
     this.#write();
   }

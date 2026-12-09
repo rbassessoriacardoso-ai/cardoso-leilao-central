@@ -370,3 +370,4 @@ button.small, .file-button { padding: 7px 14px; font-size: 13px; border-radius: 
 .small-print { font-size: 13px; margin-top: 12px; }
 @media (max-width: 720px) { .file-row { flex-wrap: wrap; } .ai-table th:nth-child(3), .ai-table td:nth-child(3), .ai-table th:nth-child(5), .ai-table td:nth-child(5) { display: none; } }
 .file-button.alt { background: #fff; color: #06112B; border: 1px solid #d9cdb4; }
+.pill.danger { background: #fbe0de; color: #8a1c14; }

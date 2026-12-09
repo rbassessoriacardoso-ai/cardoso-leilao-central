@@ -1,5 +1,5 @@
 begin;
-select plan(24);
+select plan(31);
 
 insert into auth.users (id, email, raw_user_meta_data) values
   ('00000000-0000-4000-8000-000000000001', 'admin@test.invalid', '{}'),
@@ -19,6 +19,9 @@ insert into public.profiles (user_id, display_name, access_level, app_role, inve
   ('00000000-0000-4000-8000-000000000003', 'Flávia Teste', 'setor', 'flavia', null),
   ('00000000-0000-4000-8000-000000000004', 'Peterson Teste', 'setor', 'peterson', null),
   ('00000000-0000-4000-8000-000000000005', 'Investidor Teste A', 'investidor', 'investidor', '10000000-0000-4000-8000-000000000001');
+
+update public.credit_cases set status = 'Aprovado', approved_limit = 150000, validity = current_date + 90
+where investor_id = '10000000-0000-4000-8000-000000000001';
 
 insert into public.properties (id, investor_id, name, purchase_mode, sale_value, created_by) values
   ('20000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', 'Imóvel A', 'Financiado', 100000, null),
@@ -105,6 +108,32 @@ select throws_ok(
 update public.attachments set ai_status = 'conferido' where storage_path like '%/a.pdf';
 select ok((select reviewed_by = '00000000-0000-4000-8000-000000000002' from public.attachments where storage_path like '%/a.pdf'), 'conferência registra quem conferiu');
 reset role;
+
+-- Crédito e jornadas (fase 4)
+select ok((select approved_at = current_date from public.credit_cases where investor_id = '10000000-0000-4000-8000-000000000001'), 'aprovação grava a data sozinha');
+select throws_ok(
+  $$insert into public.properties (investor_id, name, purchase_mode, sale_value) values ('10000000-0000-4000-8000-000000000002', 'Financiado sem crédito', 'Financiado', 90000)$$,
+  'P0001', 'Financiado exige crédito aprovado e dentro da validade antes da proposta.', 'financiado sem crédito aprovado é recusado');
+select throws_ok(
+  $$update public.credit_cases set status = 'Aprovado', approved_limit = 100000, validity = null where investor_id = '10000000-0000-4000-8000-000000000002'$$,
+  'P0001', 'Informe a validade da aprovação.', 'aprovação exige validade');
+select throws_ok(
+  $$update public.credit_cases set status = 'Reprovado' where investor_id = '10000000-0000-4000-8000-000000000002'$$,
+  'P0001', 'Informe o motivo da reprovação.', 'reprovação exige motivo');
+select is((select string_agg(step_code, ',' order by position) from public.journey_steps where property_id = '20000000-0000-4000-8000-000000000001'),
+  'proposta_feita,lance_pago,formularios_assinados,envio_documentos,conformidade_caixa,contrato_gerado,contrato_assinado,itbi,entrada_registro,registro_concluido',
+  'jornada financiada com formulários CAIXA');
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
+select public.set_journey_step('20000000-0000-4000-8000-000000000001', 'proposta_feita', true);
+select throws_ok(
+  $$select public.set_journey_step('20000000-0000-4000-8000-000000000001', 'lance_pago', true)$$,
+  'P0001', 'Registre a data de pagamento do boleto antes de concluir esta etapa.', 'boleto pago exige data de pagamento');
+reset role;
+update public.credit_cases set validity = current_date - 1 where investor_id = '10000000-0000-4000-8000-000000000001';
+select throws_ok(
+  $$insert into public.properties (investor_id, name, purchase_mode, sale_value) values ('10000000-0000-4000-8000-000000000001', 'Financiado com crédito vencido', 'Financiado', 90000)$$,
+  'P0001', 'Financiado exige crédito aprovado e dentro da validade antes da proposta.', 'crédito vencido não serve para nova proposta');
 
 select * from finish();
 rollback;

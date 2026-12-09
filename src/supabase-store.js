@@ -201,6 +201,14 @@ export class SupabaseStore {
     if (error) throw new Error(error.message);
   }
 
+  async setPropertyPayment(propertyId, payment) {
+    const { error } = await this.client.rpc('set_property_payment', {
+      p_property_id: propertyId, p_boleto_value: payment.boleto_value, p_issued: payment.boleto_issued_at,
+      p_due: payment.boleto_due_at, p_paid: payment.boleto_paid_at, p_fgts_value: payment.fgts_value ?? null, p_own_funds: payment.own_funds_value ?? null,
+    });
+    if (error) throw new Error(error.message);
+  }
+
   async toggleDocument(propertyId, code, currentlyChecked) {
     const { error } = await this.client.from('documents')
       .update({ checked_at: currentlyChecked ? null : new Date().toISOString(), checked_by: currentlyChecked ? null : (await this.client.auth.getUser()).data.user?.id })
