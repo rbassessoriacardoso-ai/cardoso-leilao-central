@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {
   BILLING_STEPS,
   addDays,
+  billingStage,
+  commissionOf,
   debtChangeError,
   currentStep,
   itbiOverdue,
@@ -178,4 +180,17 @@ test('regras da tratativa de débitos', () => {
   assert.match(debtChangeError(ready, { ...ready, payment_confirmed: true }, true), /Envie/);
   assert.equal(debtIsComplete({ status: 'concluido' }), true);
   assert.equal(debtIsComplete({ status: 'enviado_caixa', certificate_confirmed: true, payment_confirmed: true }), false);
+});
+
+test('financeiro: apto só com o IPTU arquivado e estágios do faturamento', () => {
+  const { state, property } = completeState('À vista');
+  assert.equal(billingStage(state, property), 'recebido');
+  assert.equal(commissionOf(property), 5000);
+  state.billingSteps.forEach(item => { item.completed_at = null; });
+  assert.equal(billingStage(state, property), 'apto');
+  state.journeySteps.find(item => item.step_code === 'iptu_atualizado').completed_at = null;
+  assert.equal(billingStage(state, property), 'andamento');
+  state.journeySteps.find(item => item.step_code === 'iptu_atualizado').completed_at = '2026-01-01';
+  state.billingSteps.find(item => item.step_code === 'nota_fiscal_emitida').completed_at = '2026-01-02';
+  assert.equal(billingStage(state, property), 'faturado');
 });

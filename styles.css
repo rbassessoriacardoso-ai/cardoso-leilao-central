@@ -384,3 +384,7 @@ button.small, .file-button { padding: 7px 14px; font-size: 13px; border-radius: 
 .debt-card h4 { margin: 0; }
 .debt-card .row { gap: 8px; }
 .debt-card select[data-action="debt-status"] { width: auto; }
+.money-tag { font-family: 'Instrument Serif', serif; font-size: 26px; color: #0B1D45; }
+form[data-form="commission-receipt"] { align-items: flex-end; gap: 12px; margin-top: 10px; }
+form[data-form="commission-receipt"] > div { flex: 1; }
+@media (max-width: 900px) { .kpis { grid-template-columns: 1fr 1fr; } }

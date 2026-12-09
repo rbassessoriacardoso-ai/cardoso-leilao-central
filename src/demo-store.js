@@ -12,6 +12,7 @@ import {
   debtChangeError,
   debtsReleased,
   flowFor,
+  isReadyForBilling,
 } from './domain.js';
 
 const STORAGE_KEY = 'cardoso-leilao-v03-demo';
@@ -51,7 +52,10 @@ function seed() {
     { id: 'prop-ipes', investor_id: 'inv-alfa', name: 'Condomínio dos Ipês · Casa 42', purchase_mode: 'À vista', sale_value: 125000, commission_rate: 5, active: true, boleto_value: 6250, boleto_issued_at: '2026-12-01', boleto_due_at: '2026-12-04', boleto_paid_at: '2026-12-03', itbi_value: 2500, itbi_issued_at: '2026-12-05', itbi_due_at: '2026-12-08', itbi_paid_at: null },
     { id: 'prop-guanabara', investor_id: 'inv-alfa', name: 'Completo Guanabara · Apto 304', purchase_mode: 'FGTS', sale_value: 150000, commission_rate: 5, active: true, boleto_value: 7500, boleto_issued_at: '2026-12-07', boleto_due_at: '2026-12-10', boleto_paid_at: null, fgts_value: 142500, own_funds_value: 7500 },
     { id: 'prop-imperial', investor_id: 'inv-beta', name: 'Jardim Imperial · Apto 203', purchase_mode: 'Financiado', sale_value: 98000, commission_rate: 5, active: true },
+    { id: 'prop-aurora', investor_id: 'inv-beta', name: 'Residencial Aurora · Apto 12', purchase_mode: 'À vista', sale_value: 142000, commission_rate: 5, active: true, boleto_paid_at: '2026-09-02', itbi_paid_at: '2026-09-20', escritura_signed_at: '2026-10-01', registry_protocol: 'PROT-DEMO-77', registry_entered_at: '2026-10-03' },
+    { id: 'prop-serra', investor_id: 'inv-alfa', name: 'Vila da Serra · Casa 7', purchase_mode: 'À vista', sale_value: 118000, commission_rate: 5, active: true, boleto_paid_at: '2026-08-10', itbi_paid_at: '2026-08-25', escritura_signed_at: '2026-09-02', registry_protocol: 'PROT-DEMO-52', registry_entered_at: '2026-09-04' },
   ];
+  const finished = ['prop-aurora', 'prop-serra'];
   const journeySteps = [];
   for (const property of properties) {
     flowFor(property).forEach((item, position) => journeySteps.push({
@@ -62,13 +66,14 @@ function seed() {
   journeySteps.find(item => item.property_id === 'prop-ipes' && item.step_code === 'proposta_feita').completed_at = iso();
   journeySteps.find(item => item.property_id === 'prop-ipes' && item.step_code === 'lance_pago').completed_at = iso();
   journeySteps.find(item => item.property_id === 'prop-guanabara' && item.step_code === 'proposta_feita').completed_at = iso();
+  journeySteps.filter(item => finished.includes(item.property_id)).forEach(item => { item.completed_at = iso(); });
 
   const documents = [];
   for (const property of properties) {
     const definitions = [...INITIAL_DOCUMENTS, ...FINAL_DOCUMENTS, ...(property.purchase_mode === 'Financiado' ? [{ code: 'contrato_caixa_registrado', label: 'Contrato CAIXA registrado', sector: SECTOR.REGULARIZATION }] : [])];
     definitions.forEach(definition => documents.push({
       id: id('doc'), property_id: property.id, code: definition.code, label: definition.label,
-      sector: definition.sector, required: true, checked_at: property.id === 'prop-ipes' && INITIAL_DOCUMENTS.some(item => item.code === definition.code) ? iso() : null,
+      sector: definition.sector, required: true, checked_at: finished.includes(property.id) || (property.id === 'prop-ipes' && INITIAL_DOCUMENTS.some(item => item.code === definition.code)) ? iso() : null,
       storage_path: null,
     }));
   }
@@ -79,11 +84,13 @@ function seed() {
   ]);
 
   const billingSteps = properties.flatMap(property => BILLING_STEPS.map(([code, label], position) => ({
-    id: id('billing'), property_id: property.id, step_code: code, label, position, completed_at: null,
+    id: id('billing'), property_id: property.id, step_code: code, label, position,
+    completed_at: property.id === 'prop-serra' && position <= 3 ? iso() : null,
   })));
+  debts.filter(item => finished.includes(item.property_id)).forEach(item => Object.assign(item, { status: 'concluido', total_amount: 0, investor_share: 0, caixa_share: 0, certificate_confirmed: true, concluded_at: iso() }));
 
   return {
-    version: 7,
+    version: 8,
     investors: [
       lead('inv-alfa', 'Investidor Alfa', { external_ref: 'DEMO-01', crm_stage: NEGOTIATED, cpf: '11144477735', mobile: '(21) 99999-0001', email: 'alfa@exemplo.invalid', interest: 'À vista', purpose: 'Investimento', origin: 'Indicação', converted_at: iso() }),
       lead('inv-beta', 'Investidor Beta', { external_ref: 'DEMO-02', crm_stage: NEGOTIATED, cpf: '22255588846', mobile: '(21) 99999-0002', interest: 'Financiado', purpose: 'Moradia', origin: 'YouTube', converted_at: iso() }),
@@ -100,10 +107,15 @@ function seed() {
     creditDocuments: [],
     se091: [],
     billingSteps,
-    invoiceBatches: [],
+    invoiceBatches: [{ id: 'invoice-demo-1', invoice_number: 'NF 2026/118 (fictícia)', property_ids: ['prop-serra'], amount: 5900, created_at: iso() }],
     settings: { extra_documents: [], credit_extra_documents: [] },
     auditLog: [],
-    attachments: [],
+    attachments: finished.flatMap(propertyId => ['rgi', 'iptu'].map(kind => ({
+      id: id('att'), investor_id: properties.find(item => item.id === propertyId).investor_id, property_id: propertyId, kind,
+      file_name: kind === 'rgi' ? 'Matrícula atualizada (fictícia).pdf' : 'IPTU em nome do comprador (fictício).pdf', mime_type: 'application/pdf', size_bytes: 1000,
+      storage_path: `people/demo/${propertyId}-${kind}`, uploaded_by_name: 'Flávia Demo', uploaded_by_client: false, ai_status: 'pendente', ai_extracted: null,
+      ai_error: null, ai_read_at: null, reviewed_at: null, created_at: iso(),
+    }))),
   };
 }
 
@@ -121,7 +133,7 @@ export class DemoStore {
   #read() {
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
-      return saved?.version === 7 ? saved : seed();
+      return saved?.version === 8 ? saved : seed();
     } catch {
       return seed();
     }
@@ -502,10 +514,33 @@ export class DemoStore {
   async toggleBillingStep(propertyId, stepCode) {
     const item = this.state.billingSteps.find(row => row.property_id === propertyId && row.step_code === stepCode);
     if (!item) throw new Error('Etapa de faturamento não encontrada.');
-    item.completed_at = item.completed_at ? null : iso();
-    if (!item.completed_at) this.state.billingSteps.filter(row => row.property_id === propertyId && row.position > item.position).forEach(row => { row.completed_at = null; });
     const property = this.state.properties.find(row => row.id === propertyId);
+    if (!item.completed_at) {
+      if (stepCode === 'nota_fiscal_emitida') throw new Error('Registre a nota fiscal por um lote');
+      if (stepCode === 'comissao_recebida') throw new Error('Registre o recebimento com valor e data');
+      if (!isReadyForBilling(this.state, property)) throw new Error('O imóvel só fica apto a faturar com o registro concluído e o RGI e o IPTU arquivados.');
+      const previous = this.state.billingSteps.find(row => row.property_id === propertyId && row.position === item.position - 1);
+      if (previous && !previous.completed_at) throw new Error('Conclua a etapa anterior do faturamento');
+    }
+    item.completed_at = item.completed_at ? null : iso();
+    if (!item.completed_at) {
+      this.state.billingSteps.filter(row => row.property_id === propertyId && row.position > item.position).forEach(row => { row.completed_at = null; });
+      Object.assign(property, { commission_received_value: null, commission_received_at: null });
+    }
     this.#audit('billing_steps', item.id, 'UPDATE', SECTOR.BILLING, property?.investor_id, `${item.label}: ${item.completed_at ? 'concluída' : 'reaberta'}`);
+    this.#write();
+  }
+
+  async registerCommissionReceipt(propertyId, value, receivedAt) {
+    const property = this.state.properties.find(row => row.id === propertyId);
+    if (!(Number(value) > 0)) throw new Error('Informe o valor recebido.');
+    if (!receivedAt) throw new Error('Informe a data do recebimento.');
+    const sent = this.state.billingSteps.find(row => row.property_id === propertyId && row.step_code === 'nota_fiscal_enviada');
+    if (!sent?.completed_at) throw new Error('Envie a nota fiscal antes de registrar o recebimento.');
+    Object.assign(property, { commission_received_value: Number(value), commission_received_at: receivedAt });
+    const step = this.state.billingSteps.find(row => row.property_id === propertyId && row.step_code === 'comissao_recebida');
+    step.completed_at = iso();
+    this.#audit('billing_steps', step.id, 'UPDATE', SECTOR.BILLING, property.investor_id, `Comissão recebida · ${property.name}`);
     this.#write();
   }
 
