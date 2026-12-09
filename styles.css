@@ -295,6 +295,7 @@ body.in-app .brand-header, body.in-app footer { display: none; }
 
 /* ===== CRM, investidores e ficha (Fase 2) ===== */
 .page-intro { margin: -4px 0 14px; }
+.kanban { position: relative; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 button.link { background: none; border: 0; padding: 0; color: #9a6a0c; font-weight: 700; text-decoration: underline; }
 .lead-form summary, details.card summary { cursor: pointer; list-style: none; }
@@ -327,6 +328,7 @@ tr[hidden] { display: none; }
 @media (max-width: 1100px) { .file-grid { grid-template-columns: 1fr; } }
 @media (max-width: 650px) { .crm-kanban { grid-template-columns: repeat(5, 82%); } }
 .crm-kanban { grid-template-columns: repeat(4, minmax(205px, 1fr)) minmax(160px, .7fr); }
+@media (max-width: 650px) { .crm-kanban { grid-template-columns: repeat(5, 82%); } }
 .lead-card .kanban-actions button { padding: 6px 9px; font-size: 12.5px; }
 .file-grid .field-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 @media (max-width: 650px) { .file-grid .field-grid { grid-template-columns: 1fr; } }
@@ -387,4 +389,5 @@ button.small, .file-button { padding: 7px 14px; font-size: 13px; border-radius: 
 .money-tag { font-family: 'Instrument Serif', serif; font-size: 26px; color: #0B1D45; }
 form[data-form="commission-receipt"] { align-items: flex-end; gap: 12px; margin-top: 10px; }
 form[data-form="commission-receipt"] > div { flex: 1; }
-@media (max-width: 900px) { .kpis { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 900px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 650px) { .kpi { padding: 14px; } .kpi-value { font-size: 28px; overflow-wrap: anywhere; } }

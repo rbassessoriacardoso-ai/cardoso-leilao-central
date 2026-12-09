@@ -16,6 +16,8 @@ Este teste confirma a interface e as regras operacionais. Ele não comprova aute
 6. Teste as jornadas, documentos, débitos, crédito, SE 091 e faturamento.
 7. Os dados fictícios ficam no armazenamento local do navegador. Em Configurações, “Restaurar dados fictícios” volta ao estado inicial.
 
+Na homologação, o mesmo modo abre sem instalar nada em `https://cardoso-leilao-central.pages.dev/?demo`. Os dados ficam só no navegador de quem abriu e não passam pelo Supabase. Sem `?demo`, o site continua ligado ao Supabase normalmente.
+
 Nunca digite CPF, senha, documento ou dado de cliente real no modo demonstrativo.
 
 ## 2. Testes automatizados do código
