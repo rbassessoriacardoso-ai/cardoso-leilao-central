@@ -96,10 +96,11 @@ export const FLOWS = Object.freeze({
   'À vista': Object.freeze([
     step('proposta_feita', 'Proposta feita', SECTOR.GENERAL),
     step('lance_pago', 'Boleto pago', SECTOR.GENERAL),
-    step('itbi', 'ITBI', SECTOR.REGULARIZATION),
-    step('escritura', 'Escritura', SECTOR.REGULARIZATION),
+    step('itbi', 'ITBI pago', SECTOR.REGULARIZATION),
+    step('escritura', 'Escritura assinada', SECTOR.REGULARIZATION),
     step('entrada_registro', 'Entrada no registro', SECTOR.REGULARIZATION),
-    step('registro_concluido', 'Registro concluído', SECTOR.REGULARIZATION),
+    step('registro_concluido', 'Registro concluído e RGI arquivado', SECTOR.REGULARIZATION),
+    step('iptu_atualizado', 'IPTU atualizado e arquivado', SECTOR.REGULARIZATION),
   ]),
   FGTS: Object.freeze([
     step('proposta_feita', 'Proposta feita', SECTOR.GENERAL),
@@ -107,10 +108,11 @@ export const FLOWS = Object.freeze({
     step('fgts_controle', 'Controle do FGTS', SECTOR.CREDIT),
     step('minuta_gerada', 'Minuta CAIXA gerada', SECTOR.CREDIT),
     step('minuta_assinada', 'Minuta CAIXA assinada', SECTOR.CREDIT),
-    step('itbi', 'ITBI', SECTOR.REGULARIZATION),
-    step('escritura', 'Escritura', SECTOR.REGULARIZATION),
+    step('itbi', 'ITBI pago', SECTOR.REGULARIZATION),
+    step('escritura', 'Escritura assinada', SECTOR.REGULARIZATION),
     step('entrada_registro', 'Entrada no registro', SECTOR.REGULARIZATION),
-    step('registro_concluido', 'Registro concluído', SECTOR.REGULARIZATION),
+    step('registro_concluido', 'Registro concluído e RGI arquivado', SECTOR.REGULARIZATION),
+    step('iptu_atualizado', 'IPTU atualizado e arquivado', SECTOR.REGULARIZATION),
   ]),
   Financiado: Object.freeze([
     step('proposta_feita', 'Proposta feita', SECTOR.GENERAL),
@@ -120,9 +122,10 @@ export const FLOWS = Object.freeze({
     step('conformidade_caixa', 'Conformidade CAIXA', SECTOR.CREDIT),
     step('contrato_gerado', 'Contrato gerado', SECTOR.CREDIT),
     step('contrato_assinado', 'Contrato assinado', SECTOR.CREDIT),
-    step('itbi', 'ITBI', SECTOR.REGULARIZATION),
+    step('itbi', 'ITBI pago', SECTOR.REGULARIZATION),
     step('entrada_registro', 'Entrada do contrato no registro', SECTOR.REGULARIZATION),
-    step('registro_concluido', 'Registro concluído', SECTOR.REGULARIZATION),
+    step('registro_concluido', 'Registro concluído e RGI arquivado', SECTOR.REGULARIZATION),
+    step('iptu_atualizado', 'IPTU atualizado e arquivado', SECTOR.REGULARIZATION),
   ]),
 });
 
@@ -154,6 +157,24 @@ export function boletoOverdue(property, now = new Date()) {
 }
 
 export { todayInSaoPaulo };
+
+export function itbiOverdue(property, now = new Date()) {
+  return Boolean(property?.itbi_due_at && !property.itbi_paid_at && String(property.itbi_due_at) < todayInSaoPaulo(now));
+}
+
+export const REQUIREMENT_STATUSES = Object.freeze([['aberta', 'Aberta'], ['em_cumprimento', 'Em cumprimento'], ['cumprida', 'Cumprida']]);
+
+export function requirementOverdue(requirement, now = new Date()) {
+  return Boolean(requirement?.due_at && requirement.status !== 'cumprida' && !requirement.resolved_at && String(requirement.due_at) < todayInSaoPaulo(now));
+}
+
+export const REGULARIZATION_STEPS = Object.freeze(['itbi', 'escritura', 'entrada_registro', 'registro_concluido', 'iptu_atualizado']);
+
+// Primeira etapa ainda aberta da jornada; null quando tudo foi concluído.
+export function currentStep(state, property) {
+  const completed = completedStepCodes(state, property.id);
+  return flowFor(property).find(item => !completed.has(item.code)) ?? null;
+}
 
 export const INITIAL_DOCUMENTS = Object.freeze([
   { code: 'proposta_caixa', label: 'Proposta CAIXA', sector: SECTOR.GENERAL },

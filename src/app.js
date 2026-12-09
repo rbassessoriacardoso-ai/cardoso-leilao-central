@@ -55,7 +55,14 @@ import {
   creditExpired,
   creditIsValid,
   todayInSaoPaulo,
+  REGULARIZATION_STEPS,
+  REQUIREMENT_STATUSES,
+  currentStep,
+  itbiOverdue,
+  requirementOverdue,
 } from './domain.js';
+
+const SECTOR_NAMES = { geral: 'Administrador', credito: 'Crédito e contratação', regularizacao: 'Regularização documental', debitos: 'Débitos' };
 
 const CREDIT_COLLECTING = ['Solicitado', 'Aguardando documentos', 'Com pendências'];
 
@@ -293,6 +300,12 @@ function stepBlockReason(property, index) {
   if (item.code === 'proposta_feita' && property.purchase_mode === 'Financiado' && !creditIsValid(creditOf(property.investor_id))) return 'Precisa de crédito aprovado e dentro da validade.';
   if (index === 1 && !INITIAL_DOCUMENTS.every(document => isDocumentChecked(state, property.id, document.code))) return 'Confirme os documentos iniciais no checklist.';
   if (item.code === 'lance_pago' && !property.boleto_paid_at) return 'Registre a data de pagamento do boleto.';
+  if (item.code === 'itbi' && !property.itbi_paid_at) return 'Registre a data de pagamento do ITBI.';
+  if (item.code === 'escritura' && !property.escritura_signed_at) return 'Registre a data da escritura.';
+  if (item.code === 'entrada_registro' && !(property.registry_protocol && property.registry_entered_at)) return 'Informe o protocolo e a data de entrada no cartório.';
+  if (item.code === 'registro_concluido' && state.registryRequirements.some(entry => entry.property_id === property.id && !entry.resolved_at)) return 'Há exigências do cartório em aberto.';
+  if (item.code === 'registro_concluido' && !state.attachments.some(entry => entry.property_id === property.id && entry.kind === 'rgi')) return 'Arquive o RGI atualizado nos arquivos do imóvel.';
+  if (item.code === 'iptu_atualizado' && !state.attachments.some(entry => entry.property_id === property.id && entry.kind === 'iptu')) return 'Arquive o IPTU em nome do comprador nos arquivos do imóvel.';
   return '';
 }
 
@@ -421,10 +434,11 @@ function homeMetrics() {
       + kpi('SE 091 pendentes', properties.filter(se091Pending).length, 'financiados já registrados');
   }
   if (role === ROLE.FLAVIA) {
-    return kpi('Em regularização', properties.filter(item => phaseOf(item).phase === 'regularizacao').length, 'ITBI, escritura e registro', true)
-      + kpi('Exigências abertas', state.registryRequirements.filter(item => !item.resolved_at).length, 'de cartório')
-      + kpi('Registros concluídos', registered.length)
-      + kpi('Imóveis visíveis', properties.length);
+    const at = code => properties.filter(item => currentStep(state, item)?.code === code).length;
+    return kpi('ITBI pendente', at('itbi'), (n => `${n} ${n === 1 ? 'guia vencida' : 'guias vencidas'}`)(properties.filter(item => itbiOverdue(item)).length), true)
+      + kpi('Escrituras pendentes', at('escritura'))
+      + kpi('Em registro', at('entrada_registro') + at('registro_concluido'), `${state.registryRequirements.filter(item => !item.resolved_at).length} exigências abertas`)
+      + kpi('IPTU a atualizar', at('iptu_atualizado'), `${registered.length} registros concluídos`);
   }
   if (role === ROLE.PETERSON) {
     const inQueue = properties.filter(item => debtsReleased(state, item) && !propertyDebtsComplete(item));
@@ -701,8 +715,8 @@ const AI_STATUS_TAG = Object.freeze({
   indisponivel: ['tag-muted', 'Leitura automática desligada'],
 });
 
-function uploadInput({ investorId, kind = '', kindSelect = '', propertySelect = '', label, compact = false }) {
-  const attrs = `data-action="upload-file" data-investor-id="${investorId}" data-kind="${kind}" data-kind-select="${kindSelect}" data-property-select="${propertySelect}"`;
+function uploadInput({ investorId, kind = '', kindSelect = '', propertySelect = '', propertyId = '', label, compact = false }) {
+  const attrs = `data-action="upload-file" data-investor-id="${investorId}" data-kind="${kind}" data-kind-select="${kindSelect}" data-property-select="${propertySelect}" data-property-id="${propertyId}"`;
   if (compact) return `<label class="file-button${label === 'Trocar' ? ' alt' : ''}">${escapeHtml(label)}<input type="file" accept="application/pdf,image/jpeg,image/png" ${attrs}></label>`;
   return `<label class="dropzone" data-dropzone><input type="file" multiple accept="application/pdf,image/jpeg,image/png" ${attrs}>
       <b>Arraste os arquivos aqui ou clique para escolher</b><small>PDF, JPG ou PNG · até 10 MB cada</small></label>`;
@@ -795,13 +809,15 @@ function clientDocumentsCard() {
 
 function propertyAttachments(property, kinds, title) {
   const items = (state.attachments ?? []).filter(item => item.property_id === property.id && kinds.includes(item.kind));
-  return `<section class="card"><h3>${escapeHtml(title)}</h3>${items.length ? `<div class="file-list">${items.map(attachmentRow).join('')}</div>` : '<p class="muted">Nenhum arquivo anexado a este imóvel ainda. O Administrador anexa na ficha do cliente.</p>'}</section>`;
+  const canFile = [ROLE.ADMIN, ROLE.FLAVIA].includes(profile.app_role) && kinds.includes('rgi');
+  const buttons = canFile ? `<div class="row">${uploadInput({ investorId: property.investor_id, kind: 'rgi', propertyId: property.id, label: 'Arquivar RGI', compact: true })}${uploadInput({ investorId: property.investor_id, kind: 'iptu', propertyId: property.id, label: 'Arquivar IPTU', compact: true })}</div>` : '';
+  return `<section class="card"><div class="row between"><h3>${escapeHtml(title)}</h3>${buttons}</div>${items.length ? `<div class="file-list">${items.map(attachmentRow).join('')}</div>` : `<p class="muted">Nenhum arquivo anexado a este imóvel ainda.${canFile ? '' : ' O Administrador anexa na ficha do cliente.'}</p>`}</section>`;
 }
 
 async function uploadFiles(input, files) {
   const investorId = input.dataset.investorId;
   const kind = input.dataset.kind || $(input.dataset.kindSelect)?.value;
-  const propertyId = input.dataset.propertySelect ? $(input.dataset.propertySelect)?.value || null : null;
+  const propertyId = input.dataset.propertyId || (input.dataset.propertySelect ? $(input.dataset.propertySelect)?.value || null : null);
   if (!kind || !files.length) return;
   if (['proposta', 'boleto', 'rgi', 'iptu'].includes(kind) && !propertyId) {
     toast('Escolha o imóvel para proposta, boleto, RGI ou IPTU.', true);
@@ -901,8 +917,9 @@ function renderPropertyWorkspace() {
   if (profile.app_role === ROLE.INVESTOR) {
     return `${investorPropertyTabs()}${renderInvestorTimeline(property)}${clientDocumentsCard()}${renderDocuments(property)}${renderRequirements(property)}${renderDebts(property)}`;
   }
-  let details = `${propertySelector()}${renderPropertySummary(property)}`;
-  if (page !== 'Débitos') details += renderPayment(property);
+  let details = `${['Documentação', 'Imóveis'].includes(page) ? renderRegularizationQueue() : ''}${propertySelector()}${renderPropertySummary(property)}`;
+  if (['Documentação', 'Imóveis'].includes(page)) details += renderRegularization(property);
+  else if (page !== 'Débitos') details += renderPayment(property);
   if (page !== 'Débitos') details += renderJourney(property) + renderDocuments(property) + renderRequirements(property);
   if (page !== 'Documentação' && page !== 'Imóveis') details += propertyAttachments(property, ['proposta', 'boleto'], 'Proposta e boleto') + renderDebts(property);
   else details += propertyAttachments(property, ['proposta', 'boleto', 'rgi', 'iptu'], 'Arquivos do imóvel');
@@ -944,7 +961,7 @@ function renderJourney(property) {
     const done = completed.has(item.code);
     const blocked = stepBlocked(property, index) || Boolean(stepBlockReason(property, index));
     const reason = stepBlockReason(property, index);
-    return `<div class="journey-step ${done ? 'complete' : ''}"><span class="journey-number">${index + 1}</span><div><b>${escapeHtml(item.label)}</b><br><small>${escapeHtml(item.sector)}</small>${reason ? `<br><small class="warn">${escapeHtml(reason)}</small>` : ''}</div><button type="button" class="${done ? 'alt' : ''}" data-action="toggle-step" data-property-id="${property.id}" data-step-code="${item.code}" data-complete="${done}" ${blocked ? 'disabled' : ''}>${done ? 'Reabrir' : 'Concluir'}</button></div>`;
+    return `<div class="journey-step ${done ? 'complete' : ''}"><span class="journey-number">${index + 1}</span><div><b>${escapeHtml(item.label)}</b><br><small>${escapeHtml(SECTOR_NAMES[item.sector] ?? item.sector)}</small>${reason ? `<br><small class="warn">${escapeHtml(reason)}</small>` : ''}</div><button type="button" class="${done ? 'alt' : ''}" data-action="toggle-step" data-property-id="${property.id}" data-step-code="${item.code}" data-complete="${done}" ${blocked ? 'disabled' : ''}>${done ? 'Reabrir' : 'Concluir'}</button></div>`;
   }).join('');
   return `<section class="card"><h3>Jornada de aquisição</h3><div class="journey">${rows}</div><p class="muted">A sequência, as dependências e os setores responsáveis são validados também no banco real.</p></section>`;
 }
@@ -961,7 +978,50 @@ function renderDocuments(property) {
 function renderRequirements(property) {
   const requirements = state.registryRequirements.filter(item => item.property_id === property.id);
   const allowed = [ROLE.ADMIN, ROLE.FLAVIA].includes(profile.app_role);
-  return `<section class="card"><h3>Exigências do cartório</h3>${requirements.map(item => `<label class="checkbox"><input type="checkbox" data-action="toggle-requirement" data-requirement-id="${item.id}" data-resolved="${Boolean(item.resolved_at)}" ${item.resolved_at ? 'checked' : ''} ${allowed ? '' : 'disabled'}><span>${escapeHtml(item.description)}</span></label>`).join('') || '<p class="muted">Nenhuma exigência aberta.</p>'}${allowed ? `<form class="row" data-form="add-requirement"><input type="hidden" name="property_id" value="${property.id}"><input name="description" required placeholder="Descrição da exigência"><button type="submit">Adicionar</button></form>` : ''}</section>`;
+  const dis = allowed ? '' : 'disabled';
+  const rows = requirements.map(item => {
+    const status = item.status ?? (item.resolved_at ? 'cumprida' : 'aberta');
+    const overdue = requirementOverdue({ ...item, status });
+    const pill = status === 'cumprida' ? `<span class="pill ok">Cumprida${item.resolved_at ? ` em ${formatDate(item.resolved_at)}` : ''}</span>` : overdue ? '<span class="pill danger">Prazo vencido</span>' : `<span class="pill warning">${status === 'em_cumprimento' ? 'Em cumprimento' : 'Aberta'}</span>`;
+    if (profile.app_role === ROLE.INVESTOR) return `<div class="requirement-row"><span>${escapeHtml(item.description)}</span>${pill}</div>`;
+    return `<div class="requirement-row"><div><b>${escapeHtml(item.description)}</b><br><small class="muted">${item.created_at ? `aberta em ${formatDate(item.created_at)}` : ''}${item.due_at ? ` · prazo ${formatDate(item.due_at)}` : ''}</small></div>
+      <div class="row">${pill}<select data-action="requirement-status" data-requirement-id="${item.id}" aria-label="Status da exigência" ${dis}>${REQUIREMENT_STATUSES.map(([value, label]) => `<option value="${value}" ${value === status ? 'selected' : ''}>${label}</option>`).join('')}</select><input type="date" data-action="requirement-due" data-requirement-id="${item.id}" value="${escapeHtml(item.due_at ?? '')}" aria-label="Prazo" ${dis}></div></div>`;
+  }).join('');
+  return `<section class="card"><h3>Exigências do cartório</h3>${rows || '<p class="muted">Nenhuma exigência registrada.</p>'}${allowed ? `<form class="row" data-form="add-requirement"><input type="hidden" name="property_id" value="${property.id}"><input name="description" required minlength="3" placeholder="Descrição da exigência"><input name="due_at" type="date" aria-label="Prazo para cumprir"><button type="submit">Adicionar</button></form><p class="muted">Enquanto houver exigência não cumprida, o registro não pode ser concluído.</p>` : ''}</section>`;
+}
+
+function renderRegularization(property) {
+  const editable = [ROLE.ADMIN, ROLE.FLAVIA].includes(profile.app_role);
+  const dis = editable ? '' : 'disabled';
+  const deed = property.purchase_mode !== 'Financiado';
+  const input = (name, label, type = 'date', extra = '') => `<div><label>${label}</label><input name="${name}" type="${type}" ${type === 'number' ? 'min="0" step="0.01"' : ''} value="${escapeHtml(property[name] ?? '')}" ${extra} ${dis}></div>`;
+  const itbiStatus = property.itbi_paid_at ? `<span class="pill ok">Pago em ${formatDate(property.itbi_paid_at)}</span>` : itbiOverdue(property) ? '<span class="pill danger">Guia vencida</span>' : property.itbi_due_at ? `<span class="pill warning">Vence em ${formatDate(property.itbi_due_at)}</span>` : '<span class="pill warning">Guia não emitida</span>';
+  const files = kind => state.attachments.filter(item => item.property_id === property.id && item.kind === kind);
+  const filed = (kind, label) => files(kind).length ? `<span class="pill ok">${label} arquivado</span>` : `<span class="pill warning">${label} não arquivado</span>`;
+  return `<section class="card"><div class="row between"><h3>Regularização documental</h3><div class="row">${filed('rgi', 'RGI')}${filed('iptu', 'IPTU')}</div></div>
+    <form data-form="property-regularization" data-property-id="${property.id}">
+      <div class="row between"><h4>ITBI</h4>${itbiStatus}</div>
+      <div class="field-grid">${input('itbi_value', 'Valor da guia', 'number')}${input('itbi_issued_at', 'Guia emitida em')}${input('itbi_due_at', 'Vencimento')}${input('itbi_paid_at', 'Pago em')}</div>
+      ${itbiOverdue(property) ? '<p class="warn">A guia do ITBI passou do vencimento sem pagamento registrado.</p>' : ''}
+      <h4>${deed ? 'Escritura e registro' : 'Registro do contrato CAIXA'}</h4>
+      <div class="field-grid">${deed ? input('escritura_signed_at', 'Escritura assinada em') : ''}${input('registry_protocol', 'Protocolo no cartório', 'text', 'maxlength="60"')}${input('registry_entered_at', 'Entrada no cartório em')}${input('iptu_registration', 'Inscrição do IPTU', 'text', 'maxlength="60"')}</div>
+      <p class="muted">Para concluir o registro, arquive a matrícula atualizada como "RGI" em Arquivos do imóvel. Para fechar a jornada, arquive o carnê ou a certidão do IPTU em nome do comprador como "IPTU". ${property.purchase_mode === 'Financiado' ? 'Ao concluir o registro, o SE 091 abre sozinho para o Crédito.' : ''}</p>
+      ${editable ? '<div class="actions"><button type="submit">Salvar regularização</button></div>' : ''}
+    </form></section>`;
+}
+
+function renderRegularizationQueue() {
+  const labels = { itbi: 'ITBI', escritura: 'Escritura', entrada_registro: 'Entrada no registro', registro_concluido: 'Em registro', iptu_atualizado: 'IPTU' };
+  const columns = REGULARIZATION_STEPS.map(code => {
+    const items = state.properties.filter(property => currentStep(state, property)?.code === code);
+    const cards = items.map(property => {
+      const open = state.registryRequirements.filter(item => item.property_id === property.id && !item.resolved_at).length;
+      const flag = code === 'itbi' && itbiOverdue(property) ? '<small class="warn">guia vencida</small>' : open ? `<small class="warn">${open} exigência${open > 1 ? 's' : ''}</small>` : `<small class="muted">${escapeHtml(property.purchase_mode)}</small>`;
+      return `<button type="button" class="queue-item ${property.id === selectedPropertyId ? 'active' : ''}" data-action="select-property" data-property-id="${property.id}"><b>${escapeHtml(property.name)}</b><br>${flag}</button>`;
+    }).join('');
+    return `<div class="queue-col"><h4>${labels[code]} <span class="count">${items.length}</span></h4>${cards || '<p class="muted">Nada aqui.</p>'}</div>`;
+  }).join('');
+  return `<section class="card"><h3>Fila da regularização</h3><div class="queue">${columns}</div></section>`;
 }
 
 function renderDebts(property) {
@@ -1024,7 +1084,7 @@ function renderSe091() {
     const sent = Boolean(record.documentation_sent_at);
     const confirmed = Boolean(record.guarantee_release_confirmed_at);
     const labels = { contrato_caixa_registrado: 'Contrato CAIXA registrado', rgi_registrado: 'RGI registrado em nome do comprador' };
-    return `<section class="card"><div class="row between"><div><h3>${escapeHtml(property.name)}</h3><p>${isRegistered(state, property) ? 'Registro concluído — retorno ao crédito' : 'Aguardando registro'}</p></div><span class="pill ${isSe091Complete(state, property) ? 'ok' : 'warning'}">${isSe091Complete(state, property) ? 'SE 091 concluído' : 'SE 091 pendente'}</span></div><h4>Documentos obrigatórios</h4>${SE091_REQUIRED_CODES.map(code => `<label class="checkbox"><input type="checkbox" ${isDocumentChecked(state, property.id, code) ? 'checked' : ''} disabled> ${escapeHtml(labels[code])}</label>`).join('')}<small>Esses dois registros são reaproveitados do checklist documental; não há documentação complementar no SE 091.</small><h4>Controle operacional</h4><label class="checkbox"><input type="checkbox" data-action="se091" data-property-id="${property.id}" data-field="documentation_sent_at" ${sent ? 'checked' : ''} ${editable && docsReady ? '' : 'disabled'}> Documentação enviada — SE 091</label><label class="checkbox"><input type="checkbox" data-action="se091" data-property-id="${property.id}" data-field="guarantee_release_confirmed_at" ${confirmed ? 'checked' : ''} ${editable && docsReady && sent ? '' : 'disabled'}> Baixa da garantia confirmada</label></section>`;
+    return `<section class="card"><div class="row between"><div><h3>${escapeHtml(property.name)}</h3><p>${isRegistered(state, property) ? `Registro concluído, retorno ao Crédito${record.created_at ? ` · SE 091 aberto em ${formatDate(record.created_at)}` : ''}` : 'Aguardando registro'}</p></div><span class="pill ${isSe091Complete(state, property) ? 'ok' : record.property_id ? 'warning' : 'info'}">${isSe091Complete(state, property) ? 'SE 091 concluído' : record.property_id ? 'SE 091 pendente' : 'Abre quando o registro for concluído'}</span></div><h4>Documentos obrigatórios</h4>${SE091_REQUIRED_CODES.map(code => `<label class="checkbox"><input type="checkbox" ${isDocumentChecked(state, property.id, code) ? 'checked' : ''} disabled> ${escapeHtml(labels[code])}</label>`).join('')}<small>Esses dois registros são reaproveitados do checklist documental; não há documentação complementar no SE 091.</small><h4>Controle operacional</h4><label class="checkbox"><input type="checkbox" data-action="se091" data-property-id="${property.id}" data-field="documentation_sent_at" ${sent ? 'checked' : ''} ${editable && docsReady ? '' : 'disabled'}> Documentação enviada — SE 091</label><label class="checkbox"><input type="checkbox" data-action="se091" data-property-id="${property.id}" data-field="guarantee_release_confirmed_at" ${confirmed ? 'checked' : ''} ${editable && docsReady && sent ? '' : 'disabled'}> Baixa da garantia confirmada</label></section>`;
   }).join('');
 }
 
@@ -1122,7 +1182,7 @@ document.addEventListener('click', async event => {
     });
   } else if (action === 'select-property') {
     selectedPropertyId = target.dataset.propertyId;
-    page = profile.app_role === ROLE.PETERSON ? 'Débitos' : profile.app_role === ROLE.INVESTOR ? 'Meus imóveis' : 'Imóveis';
+    if (!['Documentação', 'Imóveis'].includes(page)) page = profile.app_role === ROLE.PETERSON ? 'Débitos' : profile.app_role === ROLE.INVESTOR ? 'Meus imóveis' : 'Imóveis';
     render();
   } else if (action === 'crm-origin') {
     crmOrigin = target.dataset.origin;
@@ -1186,6 +1246,10 @@ document.addEventListener('change', async event => {
     await run(() => store.updateCreditCase(currentCreditCase().investor_id, { [target.dataset.key]: target.value === 'true' }));
   } else if (action === 'credit-document') {
     await run(() => store.toggleCreditDocument(target.dataset.investorId, target.dataset.label, target.dataset.complete === 'true'), 'Checklist de crédito atualizado.');
+  } else if (action === 'requirement-status') {
+    await run(() => store.updateRequirement(target.dataset.requirementId, { status: target.value }), 'Exigência atualizada.');
+  } else if (action === 'requirement-due') {
+    await run(() => store.updateRequirement(target.dataset.requirementId, { due_at: target.value || null }), 'Prazo atualizado.');
   } else if (action === 'credit-status') {
     const credit = currentCreditCase();
     if (['Em análise', 'Aprovado'].includes(target.value) && !creditCaseComplete(state, credit)) {
@@ -1315,7 +1379,19 @@ document.addEventListener('submit', async event => {
       own_funds_value: numberOrNull('own_funds_value'),
     }), 'Pagamento atualizado.');
   } else if (kind === 'add-requirement') {
-    await run(() => store.addRequirement(data.get('property_id'), data.get('description')), 'Exigência adicionada.');
+    await run(() => store.addRequirement(data.get('property_id'), data.get('description'), data.get('due_at') || null), 'Exigência adicionada.');
+  } else if (kind === 'property-regularization') {
+    const textOrNull = key => (data.get(key) ?? '').trim() || null;
+    await run(() => store.setPropertyRegularization(form.dataset.propertyId, {
+      itbi_value: data.get('itbi_value') ? Number(data.get('itbi_value')) : null,
+      itbi_issued_at: data.get('itbi_issued_at') || null,
+      itbi_due_at: data.get('itbi_due_at') || null,
+      itbi_paid_at: data.get('itbi_paid_at') || null,
+      escritura_signed_at: data.get('escritura_signed_at') || null,
+      registry_protocol: textOrNull('registry_protocol'),
+      registry_entered_at: data.get('registry_entered_at') || null,
+      iptu_registration: textOrNull('iptu_registration'),
+    }), 'Regularização atualizada.');
   } else if (kind === 'invoice-batch') {
     const propertyIds = data.getAll('property_ids');
     if (!propertyIds.length) return toast('Selecione pelo menos um imóvel.', true);

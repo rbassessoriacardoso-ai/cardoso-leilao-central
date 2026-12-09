@@ -1,5 +1,5 @@
 begin;
-select plan(31);
+select plan(39);
 
 insert into auth.users (id, email, raw_user_meta_data) values
   ('00000000-0000-4000-8000-000000000001', 'admin@test.invalid', '{}'),
@@ -121,7 +121,7 @@ select throws_ok(
   $$update public.credit_cases set status = 'Reprovado' where investor_id = '10000000-0000-4000-8000-000000000002'$$,
   'P0001', 'Informe o motivo da reprovação.', 'reprovação exige motivo');
 select is((select string_agg(step_code, ',' order by position) from public.journey_steps where property_id = '20000000-0000-4000-8000-000000000001'),
-  'proposta_feita,lance_pago,formularios_assinados,envio_documentos,conformidade_caixa,contrato_gerado,contrato_assinado,itbi,entrada_registro,registro_concluido',
+  'proposta_feita,lance_pago,formularios_assinados,envio_documentos,conformidade_caixa,contrato_gerado,contrato_assinado,itbi,entrada_registro,registro_concluido,iptu_atualizado',
   'jornada financiada com formulários CAIXA');
 set local role authenticated;
 select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000001","role":"authenticated"}', true);
@@ -134,6 +134,49 @@ update public.credit_cases set validity = current_date - 1 where investor_id = '
 select throws_ok(
   $$insert into public.properties (investor_id, name, purchase_mode, sale_value) values ('10000000-0000-4000-8000-000000000001', 'Financiado com crédito vencido', 'Financiado', 90000)$$,
   'P0001', 'Financiado exige crédito aprovado e dentro da validade antes da proposta.', 'crédito vencido não serve para nova proposta');
+
+-- Regularização e SE 091 (fase 5)
+select is((select count(*) from public.se091 where property_id = '20000000-0000-4000-8000-000000000001'), 0::bigint, 'SE 091 não nasce junto com o imóvel');
+update public.properties set boleto_paid_at = current_date where id = '20000000-0000-4000-8000-000000000002';
+update public.documents set checked_at = now()
+where property_id = '20000000-0000-4000-8000-000000000002' and code in ('proposta_caixa', 'certidao_onus_rgi', 'boleto_lance', 'comprovante_pagamento');
+insert into public.registry_requirements (id, property_id, description) values
+  ('30000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000002', 'Certidão de casamento atualizada');
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000003","role":"authenticated"}', true);
+select public.set_journey_step('20000000-0000-4000-8000-000000000002', 'proposta_feita', true);
+select public.set_journey_step('20000000-0000-4000-8000-000000000002', 'lance_pago', true);
+select throws_ok(
+  $$select public.set_journey_step('20000000-0000-4000-8000-000000000002', 'itbi', true)$$,
+  'P0001', 'Registre a data de pagamento do ITBI antes de concluir esta etapa.', 'ITBI exige data de pagamento');
+select throws_ok(
+  $$select public.set_property_regularization('20000000-0000-4000-8000-000000000002', 2400, current_date, current_date - 1, null, null, null, null, null)$$,
+  'P0001', 'O vencimento do ITBI não pode ser antes da emissão da guia.', 'vencimento do ITBI depois da emissão');
+select public.set_property_regularization('20000000-0000-4000-8000-000000000002', 2400, current_date - 5, current_date + 5, current_date, current_date, null, null, null);
+select public.set_journey_step('20000000-0000-4000-8000-000000000002', 'itbi', true);
+select public.set_journey_step('20000000-0000-4000-8000-000000000002', 'escritura', true);
+select throws_ok(
+  $$select public.set_journey_step('20000000-0000-4000-8000-000000000002', 'entrada_registro', true)$$,
+  'P0001', 'Informe o protocolo e a data de entrada no cartório.', 'entrada no registro exige protocolo');
+select public.set_property_regularization('20000000-0000-4000-8000-000000000002', 2400, current_date - 5, current_date + 5, current_date, current_date, 'PROT-123', current_date, null);
+select public.set_journey_step('20000000-0000-4000-8000-000000000002', 'entrada_registro', true);
+select throws_ok(
+  $$select public.set_journey_step('20000000-0000-4000-8000-000000000002', 'registro_concluido', true)$$,
+  'P0001', 'Resolva as exigências do cartório antes de concluir o registro', 'exigência aberta segura o registro');
+update public.registry_requirements set status = 'cumprida' where id = '30000000-0000-4000-8000-000000000001';
+select ok((select resolved_at is not null from public.registry_requirements where id = '30000000-0000-4000-8000-000000000001'), 'exigência cumprida grava a data');
+select throws_ok(
+  $$select public.set_journey_step('20000000-0000-4000-8000-000000000002', 'registro_concluido', true)$$,
+  'P0001', 'Arquive o RGI (matrícula atualizada) nos arquivos do imóvel antes de concluir o registro.', 'registro exige RGI arquivado');
+reset role;
+insert into public.attachments (investor_id, property_id, kind, file_name, mime_type, size_bytes, storage_path, uploaded_by)
+values ('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000002', 'rgi', 'matricula.pdf', 'application/pdf', 1000,
+  'people/10000000-0000-4000-8000-000000000002/matricula.pdf', '00000000-0000-4000-8000-000000000003');
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"00000000-0000-4000-8000-000000000003","role":"authenticated"}', true);
+select public.set_journey_step('20000000-0000-4000-8000-000000000002', 'registro_concluido', true);
+reset role;
+select ok((select checked_at is not null from public.documents where property_id = '20000000-0000-4000-8000-000000000002' and code = 'rgi_registrado'), 'registro marca o RGI como registrado');
 
 select * from finish();
 rollback;

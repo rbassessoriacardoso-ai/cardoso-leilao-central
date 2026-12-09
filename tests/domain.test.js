@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {
   BILLING_STEPS,
   addDays,
+  currentStep,
+  itbiOverdue,
+  requirementOverdue,
   boletoOverdue,
   creditExpired,
   creditIsValid,
@@ -46,7 +49,8 @@ function completeState(mode = 'Financiado') {
 
 test('mantém as três jornadas aprovadas', () => {
   assert.deepEqual(Object.keys(FLOWS), ['À vista', 'FGTS', 'Financiado']);
-  assert.equal(FLOWS['À vista'].at(-1).code, 'registro_concluido');
+  assert.equal(FLOWS['À vista'].at(-1).code, 'iptu_atualizado');
+  assert.equal(FLOWS['À vista'].at(-2).code, 'registro_concluido');
   assert.equal(FLOWS.FGTS.some(step => step.code === 'minuta_assinada'), true);
   assert.equal(FLOWS.Financiado.some(step => step.code === 'contrato_assinado'), true);
 });
@@ -150,4 +154,15 @@ test('as três jornadas seguem a ordem combinada', () => {
   assert.deepEqual(FLOWS.Financiado.map(step => step.code).slice(0, 4), ['proposta_feita', 'lance_pago', 'formularios_assinados', 'envio_documentos']);
   assert.ok(FLOWS.FGTS.some(step => step.code === 'fgts_controle'));
   assert.ok(FLOWS['À vista'].every(step => step.code !== 'contrato_gerado'));
+});
+
+test('ITBI vencido e etapa atual da regularização', () => {
+  const now = new Date('2026-12-09T15:00:00Z');
+  assert.equal(itbiOverdue({ itbi_due_at: '2026-12-08' }, now), true);
+  assert.equal(itbiOverdue({ itbi_due_at: '2026-12-08', itbi_paid_at: '2026-12-08' }, now), false);
+  assert.equal(requirementOverdue({ due_at: '2026-12-01', status: 'em_cumprimento' }, now), true);
+  assert.equal(requirementOverdue({ due_at: '2026-12-01', status: 'cumprida' }, now), false);
+  const property = { id: 'p1', purchase_mode: 'À vista' };
+  const state = { journeySteps: ['proposta_feita', 'lance_pago'].map(code => ({ property_id: 'p1', step_code: code, completed_at: 'x' })) };
+  assert.equal(currentStep(state, property).code, 'itbi');
 });
