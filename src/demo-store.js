@@ -9,6 +9,8 @@ import {
   SECTOR,
   canManageSector,
   creditIsValid,
+  debtChangeError,
+  debtsReleased,
   flowFor,
 } from './domain.js';
 
@@ -72,8 +74,8 @@ function seed() {
   }
 
   const debts = properties.flatMap(property => [
-    { id: id('debt'), property_id: property.id, kind: 'IPTU', responsibility: 'Compartilhada', payment_confirmed: false, certificate_confirmed: false },
-    { id: id('debt'), property_id: property.id, kind: 'Condomínio', responsibility: 'CAIXA', payment_confirmed: false, certificate_confirmed: false },
+    { id: id('debt'), property_id: property.id, kind: 'IPTU', responsibility: 'Compartilhada', payment_confirmed: false, certificate_confirmed: false, status: 'triagem', ...(property.id === 'prop-ipes' ? { total_amount: 1840, investor_share: 640, caixa_share: 1200, reference_period: '2024 a 2026', contact_name: 'Prefeitura de Niterói · IPTU', contact_phone: '(21) 2620-0000', status: 'aguardando_documentos' } : {}) },
+    { id: id('debt'), property_id: property.id, kind: 'Condomínio', responsibility: 'CAIXA', payment_confirmed: false, certificate_confirmed: false, status: 'triagem', ...(property.id === 'prop-ipes' ? { total_amount: 3200, investor_share: 0, caixa_share: 3200, reference_period: 'jan a nov 2026', contact_name: 'Administradora Exemplo (fictícia)', contact_email: 'cobranca@exemplo.invalid', status: 'pronto_envio' } : {}) },
   ]);
 
   const billingSteps = properties.flatMap(property => BILLING_STEPS.map(([code, label], position) => ({
@@ -81,7 +83,7 @@ function seed() {
   })));
 
   return {
-    version: 6,
+    version: 7,
     investors: [
       lead('inv-alfa', 'Investidor Alfa', { external_ref: 'DEMO-01', crm_stage: NEGOTIATED, cpf: '11144477735', mobile: '(21) 99999-0001', email: 'alfa@exemplo.invalid', interest: 'À vista', purpose: 'Investimento', origin: 'Indicação', converted_at: iso() }),
       lead('inv-beta', 'Investidor Beta', { external_ref: 'DEMO-02', crm_stage: NEGOTIATED, cpf: '22255588846', mobile: '(21) 99999-0002', interest: 'Financiado', purpose: 'Moradia', origin: 'YouTube', converted_at: iso() }),
@@ -119,7 +121,7 @@ export class DemoStore {
   #read() {
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
-      return saved?.version === 6 ? saved : seed();
+      return saved?.version === 7 ? saved : seed();
     } catch {
       return seed();
     }
@@ -330,7 +332,7 @@ export class DemoStore {
     }));
     const definitions = [...INITIAL_DOCUMENTS, ...FINAL_DOCUMENTS, ...(property.purchase_mode === 'Financiado' ? [{ code: 'contrato_caixa_registrado', label: 'Contrato CAIXA registrado', sector: SECTOR.REGULARIZATION }] : []), ...(this.state.settings.extra_documents ?? []).map(label => ({ code: `extra:${label}`, label, sector: SECTOR.REGULARIZATION }))];
     definitions.forEach(definition => this.state.documents.push({ id: id('doc'), property_id: property.id, ...definition, required: true, checked_at: null, storage_path: null }));
-    ['IPTU', 'Condomínio'].forEach((kind, index) => this.state.debts.push({ id: id('debt'), property_id: property.id, kind, responsibility: index ? 'CAIXA' : 'Compartilhada', payment_confirmed: false, certificate_confirmed: false }));
+    ['IPTU', 'Condomínio'].forEach((kind, index) => this.state.debts.push({ id: id('debt'), property_id: property.id, kind, responsibility: index ? 'CAIXA' : 'Compartilhada', payment_confirmed: false, certificate_confirmed: false, status: 'triagem' }));
     BILLING_STEPS.forEach(([code, label], position) => this.state.billingSteps.push({ id: id('billing'), property_id: property.id, step_code: code, label, position, completed_at: null }));
     this.#audit('properties', property.id, 'INSERT', SECTOR.GENERAL, property.investor_id, 'Imóvel fictício cadastrado');
     this.#write();
@@ -433,11 +435,20 @@ export class DemoStore {
   async updateDebt(debtId, changes) {
     const item = this.state.debts.find(row => row.id === debtId);
     if (!item) throw new Error('Débito não encontrado.');
-    Object.assign(item, changes);
-    if ('responsibility' in changes) {
-      item.payment_confirmed = false;
-      item.certificate_confirmed = false;
+    const next = { ...item, ...changes };
+    if ('responsibility' in changes && changes.responsibility !== item.responsibility) {
+      next.payment_confirmed = false;
+      next.certificate_confirmed = false;
     }
+    const owner = this.state.properties.find(row => row.id === item.property_id);
+    const error = debtChangeError(item, next, debtsReleased(this.state, owner));
+    if (error) throw new Error(error);
+    if (next.status !== item.status) {
+      if (next.status === 'enviado_caixa') next.sent_at = next.sent_at || iso();
+      if (['triagem', 'aguardando_documentos', 'pronto_envio'].includes(next.status)) next.sent_at = null;
+      next.concluded_at = next.status === 'concluido' ? iso() : null;
+    }
+    Object.assign(item, next);
     const property = this.state.properties.find(row => row.id === item.property_id);
     this.#audit('debts', item.id, 'UPDATE', SECTOR.DEBTS, property?.investor_id, `${item.kind} atualizado`);
     this.#write();

@@ -114,6 +114,14 @@ Não execute `db reset --remote` em produção: esse comando apaga os dados remo
 - Concluir o registro exige a matrícula atualizada arquivada como RGI. A conclusão marca o RGI registrado (e o contrato CAIXA registrado no financiado) e abre o SE 091.
 - A jornada termina com o IPTU atualizado, que exige o IPTU arquivado e marca o documento correspondente.
 
+## Débitos
+
+- Todo imóvel negociado nasce com IPTU e condomínio em triagem, no painel de Débitos.
+- Status da tratativa: Triagem, Aguardando documentos, Pronto para envio, Enviado à CAIXA e Concluído.
+- Cada débito tem valor total, parcela do investidor e parcela da CAIXA (precisam fechar o total), período e contato de quem cobra.
+- Só vai à CAIXA o débito com parcela da CAIXA, e o envio libera depois do lance pago (à vista), do contrato assinado (financiado) ou da minuta assinada (FGTS).
+- Concluir exige a certidão; com parcela da CAIXA, exige também o envio e o pagamento confirmado.
+
 ## 5. Matriz de acesso
 
 | Perfil | Nível | Acesso principal |

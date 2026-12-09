@@ -381,3 +381,6 @@ button.small, .file-button { padding: 7px 14px; font-size: 13px; border-radius: 
 .requirement-row .row { gap: 8px; flex-wrap: nowrap; }
 .requirement-row select, .requirement-row input { width: auto; }
 @media (max-width: 900px) { .queue { grid-template-columns: 1fr; } .requirement-row { flex-direction: column; align-items: flex-start; } }
+.debt-card h4 { margin: 0; }
+.debt-card .row { gap: 8px; }
+.debt-card select[data-action="debt-status"] { width: auto; }

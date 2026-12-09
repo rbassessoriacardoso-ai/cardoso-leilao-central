@@ -286,9 +286,42 @@ export function isSe091Complete(state, property) {
   return property.purchase_mode !== 'Financiado' || Boolean(record?.documentation_sent_at && record?.guarantee_release_confirmed_at && se091DocumentsReady(state, property));
 }
 
+export const DEBT_STATUSES = Object.freeze([
+  ['triagem', 'Triagem'],
+  ['aguardando_documentos', 'Aguardando documentos'],
+  ['pronto_envio', 'Pronto para envio'],
+  ['enviado_caixa', 'Enviado à CAIXA'],
+  ['concluido', 'Concluído'],
+]);
+
 export function debtIsComplete(debt) {
+  if (debt.status) return debt.status === 'concluido';
   const needsPayment = ['CAIXA', 'Compartilhada'].includes(debt.responsibility);
   return Boolean(debt.certificate_confirmed && (!needsPayment || debt.payment_confirmed));
+}
+
+// Mesmas regras do gatilho guard_debt no banco. Devolve a mensagem de erro ou null.
+export function debtChangeError(previous, next, released) {
+  const n = value => (value === null || value === undefined || value === '' ? null : Number(value));
+  if (next.responsibility === 'CAIXA' && (n(next.investor_share) ?? 0) > 0) return 'Débito só da CAIXA não tem parcela do investidor.';
+  if (next.responsibility === 'Arrematante' && (n(next.caixa_share) ?? 0) > 0) return 'Débito só do arrematante não tem parcela da CAIXA.';
+  if (next.responsibility === 'Sem débitos' && (n(next.total_amount) ?? 0) > 0) return 'Marcado como sem débitos, o valor total precisa ser zero.';
+  if (n(next.total_amount) !== null && n(next.investor_share) !== null && n(next.caixa_share) !== null
+    && Math.abs(n(next.total_amount) - n(next.investor_share) - n(next.caixa_share)) > 0.01) return 'A parcela do investidor e a da CAIXA precisam somar o valor total.';
+  if (next.status !== previous.status) {
+    if (next.status !== 'triagem' && n(next.total_amount) === null && next.responsibility !== 'Sem débitos') return 'Informe o valor total do débito antes de sair da triagem.';
+    if (['pronto_envio', 'enviado_caixa'].includes(next.status) && !(n(next.caixa_share) > 0)) return 'Só vai para a CAIXA o débito que tem parcela da CAIXA.';
+    if (next.status === 'enviado_caixa') {
+      if (previous.status !== 'pronto_envio') return 'Marque o débito como pronto para envio antes de enviar.';
+      if (!released) return 'O envio à CAIXA libera depois do pagamento do lance (à vista), do contrato assinado (financiado) ou da minuta assinada (FGTS).';
+    }
+    if (next.status === 'concluido') {
+      if (!next.certificate_confirmed) return 'Confirme a certidão antes de concluir a tratativa.';
+      if (n(next.caixa_share) > 0 && (!next.sent_at || !next.payment_confirmed)) return 'Com parcela da CAIXA, a tratativa só conclui depois do envio e do pagamento confirmado.';
+    }
+  }
+  if (next.payment_confirmed && !previous.payment_confirmed && !next.sent_at && n(next.caixa_share) > 0) return 'Envie o débito à CAIXA antes de confirmar o pagamento dela.';
+  return null;
 }
 
 export function debtsReleased(state, property) {
