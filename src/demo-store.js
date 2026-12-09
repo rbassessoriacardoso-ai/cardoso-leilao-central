@@ -46,7 +46,7 @@ function lead(leadId, name, overrides = {}) {
 
 function seed() {
   const properties = [
-    { id: 'prop-ipes', investor_id: 'inv-alfa', name: 'Condomínio dos Ipês · Casa 42', purchase_mode: 'À vista', sale_value: 125000, commission_rate: 5, active: true, boleto_value: 6250, boleto_issued_at: '2026-12-01', boleto_due_at: '2026-12-04', boleto_paid_at: '2026-12-03' },
+    { id: 'prop-ipes', investor_id: 'inv-alfa', name: 'Condomínio dos Ipês · Casa 42', purchase_mode: 'À vista', sale_value: 125000, commission_rate: 5, active: true, boleto_value: 6250, boleto_issued_at: '2026-12-01', boleto_due_at: '2026-12-04', boleto_paid_at: '2026-12-03', itbi_value: 2500, itbi_issued_at: '2026-12-05', itbi_due_at: '2026-12-08', itbi_paid_at: null },
     { id: 'prop-guanabara', investor_id: 'inv-alfa', name: 'Completo Guanabara · Apto 304', purchase_mode: 'FGTS', sale_value: 150000, commission_rate: 5, active: true, boleto_value: 7500, boleto_issued_at: '2026-12-07', boleto_due_at: '2026-12-10', boleto_paid_at: null, fgts_value: 142500, own_funds_value: 7500 },
     { id: 'prop-imperial', investor_id: 'inv-beta', name: 'Jardim Imperial · Apto 203', purchase_mode: 'Financiado', sale_value: 98000, commission_rate: 5, active: true },
   ];
@@ -81,7 +81,7 @@ function seed() {
   })));
 
   return {
-    version: 5,
+    version: 6,
     investors: [
       lead('inv-alfa', 'Investidor Alfa', { external_ref: 'DEMO-01', crm_stage: NEGOTIATED, cpf: '11144477735', mobile: '(21) 99999-0001', email: 'alfa@exemplo.invalid', interest: 'À vista', purpose: 'Investimento', origin: 'Indicação', converted_at: iso() }),
       lead('inv-beta', 'Investidor Beta', { external_ref: 'DEMO-02', crm_stage: NEGOTIATED, cpf: '22255588846', mobile: '(21) 99999-0002', interest: 'Financiado', purpose: 'Moradia', origin: 'YouTube', converted_at: iso() }),
@@ -96,7 +96,7 @@ function seed() {
     debts,
     creditCases: [newCreditCase('inv-alfa'), newCreditCase('inv-beta', { status: 'Aprovado', approved_limit: 90000, requested_amount: 95000, approved_at: '2026-12-02', validity: '2027-03-02', profession: 'Professora', income: 6200, email: 'beta@exemplo.invalid', phone: '(21) 99999-0002', pis: '000.00000.00-0' })],
     creditDocuments: [],
-    se091: [{ property_id: 'prop-imperial', documentation_sent_at: null, guarantee_release_confirmed_at: null }],
+    se091: [],
     billingSteps,
     invoiceBatches: [],
     settings: { extra_documents: [], credit_extra_documents: [] },
@@ -119,7 +119,7 @@ export class DemoStore {
   #read() {
     try {
       const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
-      return saved?.version === 5 ? saved : seed();
+      return saved?.version === 6 ? saved : seed();
     } catch {
       return seed();
     }
@@ -332,7 +332,6 @@ export class DemoStore {
     definitions.forEach(definition => this.state.documents.push({ id: id('doc'), property_id: property.id, ...definition, required: true, checked_at: null, storage_path: null }));
     ['IPTU', 'Condomínio'].forEach((kind, index) => this.state.debts.push({ id: id('debt'), property_id: property.id, kind, responsibility: index ? 'CAIXA' : 'Compartilhada', payment_confirmed: false, certificate_confirmed: false }));
     BILLING_STEPS.forEach(([code, label], position) => this.state.billingSteps.push({ id: id('billing'), property_id: property.id, step_code: code, label, position, completed_at: null }));
-    if (property.purchase_mode === 'Financiado') this.state.se091.push({ property_id: property.id, documentation_sent_at: null, guarantee_release_confirmed_at: null });
     this.#audit('properties', property.id, 'INSERT', SECTOR.GENERAL, property.investor_id, 'Imóvel fictício cadastrado');
     this.#write();
     return property;
@@ -349,11 +348,26 @@ export class DemoStore {
         throw new Error('O crédito deste cliente não está aprovado ou venceu. Renove a aprovação antes da proposta.');
       }
       if (stepCode === 'lance_pago' && !owner?.boleto_paid_at) throw new Error('Registre a data de pagamento do boleto antes de concluir esta etapa.');
+      if (stepCode === 'itbi' && !owner?.itbi_paid_at) throw new Error('Registre a data de pagamento do ITBI antes de concluir esta etapa.');
+      if (stepCode === 'escritura' && !owner?.escritura_signed_at) throw new Error('Registre a data da escritura antes de concluir esta etapa.');
+      if (stepCode === 'entrada_registro' && !(owner?.registry_protocol && owner?.registry_entered_at)) throw new Error('Informe o protocolo e a data de entrada no cartório.');
+      if (stepCode === 'registro_concluido' && this.state.registryRequirements.some(row => row.property_id === propertyId && row.status !== 'cumprida' && !row.resolved_at)) throw new Error('Resolva as exigências do cartório antes de concluir o registro');
+      if (stepCode === 'registro_concluido' && !this.state.attachments.some(row => row.property_id === propertyId && row.kind === 'rgi')) throw new Error('Arquive o RGI (matrícula atualizada) nos arquivos do imóvel antes de concluir o registro.');
+      if (stepCode === 'iptu_atualizado' && !this.state.attachments.some(row => row.property_id === propertyId && row.kind === 'iptu')) throw new Error('Arquive o IPTU em nome do comprador nos arquivos do imóvel antes de concluir.');
     }
     item.completed_at = item.completed_at ? null : iso();
     if (!item.completed_at) {
       this.state.journeySteps.filter(row => row.property_id === propertyId && row.position > item.position).forEach(row => { row.completed_at = null; });
       this.state.billingSteps.filter(row => row.property_id === propertyId).forEach(row => { row.completed_at = null; });
+      this.state.se091.filter(row => row.property_id === propertyId).forEach(row => { row.documentation_sent_at = null; row.guarantee_release_confirmed_at = null; });
+    } else if (stepCode === 'registro_concluido') {
+      const codes = owner.purchase_mode === 'Financiado' ? ['rgi_registrado', 'contrato_caixa_registrado'] : ['rgi_registrado'];
+      this.state.documents.filter(row => row.property_id === propertyId && codes.includes(row.code)).forEach(row => { row.checked_at ||= iso(); });
+      if (owner.purchase_mode === 'Financiado' && !this.state.se091.some(row => row.property_id === propertyId)) {
+        this.state.se091.push({ property_id: propertyId, documentation_sent_at: null, guarantee_release_confirmed_at: null, created_at: iso() });
+      }
+    } else if (stepCode === 'iptu_atualizado') {
+      this.state.documents.filter(row => row.property_id === propertyId && row.code === 'iptu_atualizado').forEach(row => { row.checked_at ||= iso(); });
     }
     const property = this.state.properties.find(row => row.id === propertyId);
     this.#audit('journey_steps', item.id, 'UPDATE', item.sector, property?.investor_id, `${item.label}: ${item.completed_at ? 'concluída' : 'reaberta'}`);
@@ -369,6 +383,15 @@ export class DemoStore {
     this.#write();
   }
 
+  async setPropertyRegularization(propertyId, changes) {
+    const property = this.state.properties.find(row => row.id === propertyId);
+    if (!property) throw new Error('Imóvel não encontrado');
+    if (changes.itbi_due_at && changes.itbi_issued_at && changes.itbi_due_at < changes.itbi_issued_at) throw new Error('O vencimento do ITBI não pode ser antes da emissão da guia.');
+    Object.assign(property, changes);
+    this.#audit('properties', propertyId, 'UPDATE', SECTOR.REGULARIZATION, property.investor_id, `${property.name} · regularização atualizada`);
+    this.#write();
+  }
+
   async toggleDocument(propertyId, code) {
     const item = this.state.documents.find(row => row.property_id === propertyId && row.code === code);
     if (!item) throw new Error('Documento não encontrado.');
@@ -378,12 +401,22 @@ export class DemoStore {
     this.#write();
   }
 
-  async addRequirement(propertyId, description) {
+  async addRequirement(propertyId, description, dueAt = null) {
     const property = this.state.properties.find(row => row.id === propertyId);
-    const requirement = { id: id('requirement'), property_id: propertyId, description: description.trim(), resolved_at: null };
+    const requirement = { id: id('requirement'), property_id: propertyId, description: description.trim(), status: 'aberta', due_at: dueAt || null, notes: null, resolved_at: null, created_at: iso() };
     this.state.registryRequirements.push(requirement);
     this.state.journeySteps.filter(row => row.property_id === propertyId && row.step_code === 'registro_concluido').forEach(row => { row.completed_at = null; });
     this.#audit('registry_requirements', requirement.id, 'INSERT', SECTOR.REGULARIZATION, property?.investor_id, description.trim());
+    this.#write();
+  }
+
+  async updateRequirement(requirementId, changes) {
+    const item = this.state.registryRequirements.find(row => row.id === requirementId);
+    if (!item) throw new Error('Exigência não encontrada.');
+    Object.assign(item, changes);
+    if ('status' in changes) item.resolved_at = changes.status === 'cumprida' ? (item.resolved_at || iso()) : null;
+    const property = this.state.properties.find(row => row.id === item.property_id);
+    this.#audit('registry_requirements', item.id, 'UPDATE', SECTOR.REGULARIZATION, property?.investor_id, `${item.description}: ${item.status.replace('_', ' ')}`);
     this.#write();
   }
 
@@ -391,6 +424,7 @@ export class DemoStore {
     const item = this.state.registryRequirements.find(row => row.id === requirementId);
     if (!item) throw new Error('Exigência não encontrada.');
     item.resolved_at = item.resolved_at ? null : iso();
+    item.status = item.resolved_at ? 'cumprida' : 'aberta';
     const property = this.state.properties.find(row => row.id === item.property_id);
     this.#audit('registry_requirements', item.id, 'UPDATE', SECTOR.REGULARIZATION, property?.investor_id, `${item.description}: ${item.resolved_at ? 'resolvida' : 'reaberta'}`);
     this.#write();

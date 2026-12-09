@@ -216,8 +216,23 @@ export class SupabaseStore {
     if (error) throw new Error(error.message);
   }
 
-  async addRequirement(propertyId, description) {
-    const { error } = await this.client.from('registry_requirements').insert({ property_id: propertyId, description });
+  async addRequirement(propertyId, description, dueAt = null) {
+    const { error } = await this.client.from('registry_requirements').insert({ property_id: propertyId, description, due_at: dueAt || null });
+    if (error) throw new Error(error.message);
+  }
+
+  async updateRequirement(requirementId, changes) {
+    const { error } = await this.client.from('registry_requirements').update(changes).eq('id', requirementId);
+    if (error) throw new Error(error.message);
+  }
+
+  async setPropertyRegularization(propertyId, changes) {
+    const { error } = await this.client.rpc('set_property_regularization', {
+      p_property_id: propertyId,
+      p_itbi_value: changes.itbi_value, p_itbi_issued: changes.itbi_issued_at, p_itbi_due: changes.itbi_due_at, p_itbi_paid: changes.itbi_paid_at,
+      p_escritura_at: changes.escritura_signed_at, p_protocol: changes.registry_protocol, p_entered_at: changes.registry_entered_at,
+      p_iptu_registration: changes.iptu_registration,
+    });
     if (error) throw new Error(error.message);
   }
 

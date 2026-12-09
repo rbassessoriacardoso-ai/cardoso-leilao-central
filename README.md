@@ -105,6 +105,15 @@ Não execute `db reset --remote` em produção: esse comando apaga os dados remo
 - O boleto (5% no Financiado e no FGTS) tem valor, emissão, vencimento e pagamento. A etapa de boleto pago só conclui com a data de pagamento registrada.
 - Jornadas: À vista (proposta, boleto, ITBI, escritura, registro); Financiado (proposta, boleto 5%, formulários CAIXA, envio de documentos, conformidade, contrato gerado e assinado, ITBI, registro); FGTS (proposta, boleto ou recursos próprios, controle do FGTS, minuta CAIXA gerada e assinada, ITBI, escritura, registro).
 
+## Regularização e SE 091
+
+- A página Documentação abre com a fila da regularização: ITBI, Escritura, Entrada no registro, Em registro e IPTU.
+- ITBI tem valor da guia, emissão, vencimento e pagamento. A etapa só conclui com a data de pagamento.
+- Escritura (à vista e FGTS) exige a data de assinatura. Entrada no registro exige protocolo e data de entrada.
+- Exigências do cartório têm status (aberta, em cumprimento, cumprida) e prazo. Exigência não cumprida segura o registro.
+- Concluir o registro exige a matrícula atualizada arquivada como RGI. A conclusão marca o RGI registrado (e o contrato CAIXA registrado no financiado) e abre o SE 091.
+- A jornada termina com o IPTU atualizado, que exige o IPTU arquivado e marca o documento correspondente.
+
 ## 5. Matriz de acesso
 
 | Perfil | Nível | Acesso principal |
